@@ -37,11 +37,16 @@ async function checkLayout(browser, panel) {
   const root = page.locator('html');
   const manual = page.locator('#manualPanel');
   const open = id => page.locator('#'+id).evaluate(node => node.open);
+  // <details> dispatches toggle asynchronously. Wait for the real handler to
+  // save this layout's preference before a navigation or state transition.
+  const waitForPanel = (id, expanded) => page.waitForFunction(([id, expanded]) =>
+    document.getElementById(id).open === expanded &&
+    localStorage.getItem(panelKey(id)) === (expanded ? 'open' : 'closed'), [id, expanded]);
   await manual.waitFor();
   assert.equal(await root.getAttribute('data-monitor-layout'), 'classic');
   assert.equal(await root.getAttribute('data-theme'), 'dark');
   await page.locator('#files-section summary').click();
-  assert.equal(await open('files-section'), false);
+  await waitForPanel('files-section', false);
   await chooseLayout(page, 'camera', 'light');
   assert.equal(await root.getAttribute('data-theme'), 'light');
   assert.equal(await open('files-section'), true);
@@ -65,10 +70,12 @@ async function checkLayout(browser, panel) {
   await transition('READY');
   assert.equal(await open('manualPanel'), true);
   await manual.locator('summary').click();
+  await waitForPanel('manualPanel', false);
   await transition('PRINTING');
   await transition('READY');
   assert.equal(await open('manualPanel'), false);
   await page.locator('#temperaturesPanel summary').click();
+  await waitForPanel('temperaturesPanel', true);
   await page.reload();
   await manual.waitFor();
   assert.equal(await root.getAttribute('data-monitor-layout'), 'camera');
