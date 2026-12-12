@@ -3,8 +3,6 @@ name: Publish to OrcaCloud
 on:
   release:
     types: [published]
-  # Retry the latest published release after a CI fix, without retagging it.
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,10 +12,11 @@ env:
   PLUGIN_FILE: "flashforge_device_tab.py"
   PLUGIN_TARGET: "flashforge_device_tab_win_x86_64.py"
   DESCRIPTION_FILE: "docs/orca-cloud.md"
+  # Plugin-specific release URL from Edit plugin → GitHub publishing.
+  PUBLISH_URL: "https://api.orcaslicer.com/api/v1/plugin-publish/plugins/38fe155d-4a6e-4095-be11-56842f6158f2/releases"
 
 jobs:
   verify:
-    if: github.event_name == 'release' || github.ref == 'refs/heads/master'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -60,21 +59,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate latest release for a manual retry
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERIFIED_SHA256: ${{ needs.verify.outputs.sha256 }}
-        run: |
-          set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/release.json"
-          tag="$(jq -er 'select(.draft == false and .prerelease == false) | .tag_name' "$RUNNER_TEMP/release.json")"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          git fetch --depth=1 origin "refs/tags/$tag"
-          git diff --exit-code FETCH_HEAD HEAD -- "$PLUGIN_FILE" tools/build_release.py "$DESCRIPTION_FILE" docs/orca-cloud/
-          jq -e --arg file "$PLUGIN_FILE" --arg digest "sha256:$VERIFIED_SHA256" \
-            'any(.assets[]; .name == $file and .state == "uploaded" and .digest == $digest)' "$RUNNER_TEMP/release.json"
-
       - name: Publish release to OrcaCloud
         env:
           VERIFIED_SHA256: ${{ needs.verify.outputs.sha256 }}
@@ -82,13 +66,10 @@ jobs:
           set -euo pipefail
           python3 tools/build_release.py "$PLUGIN_FILE" "$PLUGIN_TARGET"
           echo "$VERIFIED_SHA256  $PLUGIN_TARGET" | sha256sum --check -
-          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
-            jq -e '.release' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/release.json"
-          fi
           oidc_token="$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=orcacloud" | jq -er .value)"
-          version="$(jq -er '.tag_name | ltrimstr("v")' "$RUNNER_TEMP/release.json")"
-          changelog="$(jq -r '(.body // "")[:4000]' "$RUNNER_TEMP/release.json")"
+          version="${GITHUB_REF_NAME#v}"
+          changelog="$(jq -r '(.release.body // "")[:4000]' "$GITHUB_EVENT_PATH")"
           metadata="$(jq -cn --arg version "$version" --arg changelog "$changelog" \
             --rawfile description "$DESCRIPTION_FILE" --arg description_path "$DESCRIPTION_FILE" \
             '{version: $version, description: $description, description_path: $description_path}
@@ -97,7 +78,7 @@ jobs:
             -H "Authorization: Bearer $oidc_token" \
             -F "metadata=$metadata" \
             -F "files=@$PLUGIN_TARGET" \
-            https://api.orcaslicer.com/api/v1/plugin-publish/releases)"
+            "$PUBLISH_URL")"
           if [ "$status" != "201" ]; then
             echo "Orca Cloud publish failed with HTTP $status" >&2
             exit 1
