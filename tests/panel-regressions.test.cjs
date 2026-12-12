@@ -332,19 +332,20 @@ test('stored print confirms the selected printer, file and leveling before sendi
   nodes.printDialog.showModal = () => { opened = true; };
   nodes.printDialog.close = () => { opened = false; };
   const context = panelContext({el:id=>nodes[id], lastSlots:[], endpoint:()=>new URL('http://localhost/action'),
+    fleetPrinters:[{current:true, host:'192.0.2.37'}], selectedPrinter:null,
     postLocal:async (route,url,payload)=>{ request = [route,url.searchParams.get('printer'),payload.action]; },
     updateStatus:async()=>{}});
   vm.runInContext(section('let printOptions =','let selectedCatalogFile'),context);
-  vm.runInContext("printOptions={family:'5m',http:true,printer:'192.168.3.37'};openPrint({id:'abc',name:'Test.3mf'})",context);
+  vm.runInContext("printOptions={family:'5m',http:true,printer:'192.0.2.37'};openPrint({id:'abc',name:'Test.3mf'})",context);
   assert.equal(opened,true);
   assert.equal(request,undefined);
-  assert.match(nodes.printSelection.textContent,/Test.3mf.*192.168.3.37/);
+  assert.match(nodes.printSelection.textContent,/Test.3mf.*192.0.2.37/);
   nodes.printLevel.checked=true;
   await nodes.printForm.onsubmit({preventDefault(){}});
-  assert.deepEqual(request,['action','192.168.3.37','print/abc/1/']);
+  assert.deepEqual(request,['action','192.0.2.37','print/abc/1/']);
   assert.equal(opened,false);
   assert.equal(nodes.filePrintStatus.textContent,'Print requested · Test.3mf');
-  vm.runInContext("printOptions={family:'creator',http:true,printer:'192.168.3.37'};openPrint({id:'abc',name:'Test.3mf',savedSource:true})",context);
+  vm.runInContext("printOptions={family:'creator',http:true,printer:'192.0.2.37'};openPrint({id:'abc',name:'Test.3mf',savedSource:true})",context);
   assert.equal(nodes.printSource.hidden, false);
   assert.equal(nodes.sourceHelp.hidden, false);
   assert.equal(nodes.useSavedSource.hidden, false);

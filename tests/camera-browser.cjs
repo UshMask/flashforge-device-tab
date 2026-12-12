@@ -8,6 +8,203 @@ const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 
+async function chooseLayout(page, layout, theme) {
+  await page.locator('#settingsButton').click();
+  await page.locator('#settingsAppearanceTab').click();
+  await page.locator('#displayMonitorLayout').selectOption(layout);
+  await page.locator('#displayTheme').selectOption(theme);
+  await page.locator('#settingsSave:enabled').click();
+  await page.waitForFunction(mode => document.documentElement.dataset.monitorLayout === mode
+    && !document.querySelector('#settingsButton').closest('[inert]') && !document.querySelector('dialog[open]'), layout);
+}
+
+async function checkLayout(browser, panel) {
+  const page = await browser.newPage({colorScheme:'light',userAgent:'BBL-Slicer/v2.5.1 (dark) BBL-Language/en'});
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  // Keep the 5M state changes local to this page. Never issue commands to a printer.
+  let state = 'READY';
+  await page.route('**/status', route => {
+    const active = state !== 'READY';
+    return route.fulfill({json:{state,active,status:active ? 'Printing' : 'Ready',observedAt:Date.now()/1000,
+      file:active ? 'Bracket.3mf' : '',percent:active ? 72 : null,remaining:active ? 1020 : null,
+      nozzle:214,nozzleTarget:215,bed:59,bedTarget:60,fan:80,speed:100,info:{model:'Adventurer 5M'},
+      manual:{groups:['motion'],allowed:active ? [] : ['home'],description:active ? 'Locked' : 'Ready'}}});
+  });
+  await page.route('**/action*', route => {errors.push('Unexpected command'); return route.abort();});
+  await page.route('**/native', route => route.fulfill({json:{url:'http://127.0.0.1/native-page'}}));
+  await page.goto(panel);
+  const root = page.locator('html');
+  const manual = page.locator('#manualPanel');
+  const open = id => page.locator('#'+id).evaluate(node => node.open);
+  await manual.waitFor();
+  assert.equal(await root.getAttribute('data-monitor-layout'), 'classic');
+  assert.equal(await root.getAttribute('data-theme'), 'dark');
+  await page.locator('#files-section summary').click();
+  assert.equal(await open('files-section'), false);
+  await chooseLayout(page, 'camera', 'light');
+  assert.equal(await root.getAttribute('data-theme'), 'light');
+  assert.equal(await open('files-section'), true);
+  assert.equal(await open('temperaturesPanel'), false);
+  assert.equal(await open('manualPanel'), true);
+  assert.ok(await page.locator('#camera').isHidden());
+  assert.ok(await page.locator('#printerTools > #nativePage').isVisible());
+  assert.equal(await page.locator('#nativePage').getAttribute('href'), 'http://127.0.0.1/native-page');
+  const transition = async next => {
+    state = next;
+    await page.evaluate(() => updateStatus());
+    await page.waitForFunction(value => lastJobData?.state === value, next);
+  };
+  await transition('PRINTING');
+  await manual.locator('summary').click();
+  assert.equal(await open('manualPanel'), false);
+  assert.ok(await page.locator('#manualBody').evaluate(node => node.inert));
+  assert.ok(await page.locator('#remaining').textContent().then(s => s.includes('17')));
+  await transition('PAUSED');
+  assert.equal(await open('manualPanel'), false);
+  await transition('READY');
+  assert.equal(await open('manualPanel'), true);
+  await manual.locator('summary').click();
+  await transition('PRINTING');
+  await transition('READY');
+  assert.equal(await open('manualPanel'), false);
+  await page.locator('#temperaturesPanel summary').click();
+  await page.reload();
+  await manual.waitFor();
+  assert.equal(await root.getAttribute('data-monitor-layout'), 'camera');
+  assert.equal(await root.getAttribute('data-theme'), 'light');
+  assert.equal(await open('manualPanel'), false);
+  assert.equal(await open('temperaturesPanel'), true);
+  await chooseLayout(page, 'classic', 'system');
+  assert.equal(await open('files-section'), false);
+  assert.equal(await open('manualPanel'), true);
+  assert.equal(await root.getAttribute('data-theme'), 'light');
+  assert.ok(await page.locator('#jobPanel #job').isVisible());
+  assert.equal(await page.locator('#printerDetails #nativePage').count(), 1);
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
+async function checkFleetAndHistory(browser, urls) {
+  const page = await browser.newPage({viewport:{width:1487,height:1058}});
+  const errors = [], previews = [], catalogs = [];
+  page.setDefaultTimeout(9000);
+  page.on('pageerror', err => errors.push(err.message));
+  const a = '127.0.0.1', b = '192.0.2.90', archived = '192.0.2.91';
+  const stamp = Math.floor(Date.now()/1000);
+  const stats = {jobs:2,seconds:3600,successRate:50};
+  const job = {started:stamp-2000,elapsed:100,file:'Part.3mf',result:'complete'};
+  const printers = [
+    {host:a,name:'Printer A',current:true,printing:true,status:'Printing',state:'PRINTING',
+     file:'Part.3mf',percent:72,remaining:1020,layer:92,layerTotal:128,nozzle:212,bed:60,speed:100,
+     cameraUrl:urls.direct},
+    {host:b,name:'Printer B',device:'c'.repeat(64),printing:false,status:'Ready',state:'READY',nozzle:24,bed:22}
+  ];
+  await page.route('**/telemetry', route => route.fulfill({json:{language:'en',temperatures:[],
+    printers:printers.map(p=>({...p,observedAt:Date.now()/1000}))}}));
+  await page.route('**/history', route => route.fulfill({json:{stats,printers:[
+    {host:a,name:'Printer A',stats,jobs:[{...job,filament:25.8},{...job,started:stamp-2100,result:'error',file:'Doubled.3mf'}]},
+    {host:b,name:'Printer B',stats,jobs:[{...job,started:stamp-2200,filament:14.5}]},
+    {host:archived,name:'Retired',stats,jobs:[{...job,device:'c'.repeat(64),started:stamp-2300,result:'unknown',file:'=HYPERLINK("example").3mf',
+      events:[[stamp-2300,'Printing started'],[stamp-2200,'Connection lost']]}]}
+  ]}}));
+  await page.route(/\/files(\?|$)/, route => {
+    const host = new URL(route.request().url()).searchParams.get('printer') || a;
+    catalogs.push(host);
+    return route.fulfill({json:{files:[{id:host===a?'first':'second',name:'Part.3mf'},
+      {id:'dup1',name:'Doubled.3mf'},{id:'dup2',name:'Doubled.3mf'}],printOptions:{printer:host,slots:[]}}});
+  });
+  await page.route('**/preview/**', route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has('printer')) previews.push([url.searchParams.get('printer'),url.pathname.split('/').pop()]);
+    return route.fulfill({path:path.join(__dirname,'camera-frame.jpg'),contentType:'image/jpeg'});
+  });
+  await page.route('**/action*', route => {errors.push('Unexpected command'); return route.abort();});
+  await page.goto(urls.panel+'#history');
+  const rows = page.locator('#historyRows tr');
+  await rows.first().waitFor();
+  await page.locator('#historyPrinter option').nth(3).waitFor({state:'attached'});
+  assert.equal(await rows.first().locator('td').count(),4);
+  assert.equal(await page.locator('.history-thumbnail').count(),0);
+  await chooseLayout(page,'camera','light');
+  await rows.nth(2).locator('.history-thumbnail img').waitFor();
+  await rows.first().locator('.history-thumbnail img').waitFor();
+  assert.equal(await rows.first().locator('td').count(),5);
+  assert.match(await rows.first().locator('td').nth(3).textContent(),/25\.8/);
+  assert.equal(await rows.nth(1).locator('td').nth(3).textContent(),'—');
+  assert.ok(!catalogs.includes(archived));
+  assert.deepEqual(previews.sort(),[[a,'first'],[b,'second']]);
+  assert.equal(await page.locator('#statSuccess').textContent(),'67 %');
+  await page.locator('#unknownJobs').check();
+  assert.equal(await rows.count(),1);
+  assert.equal(await page.locator('#statSuccess').textContent(),'—');
+  assert.equal(await page.locator('#statJobs').textContent(),'1');
+  await rows.first().locator('button').click();
+  await page.locator('#infoExtras .event-log').getByText('Connection lost').waitFor();
+  assert.equal(await page.locator('#infoExtras button').count(),0);
+  await page.locator('#closeInfo').click();
+  const [csv] = await Promise.all([page.waitForEvent('download'),page.locator('#historyExport').click()]);
+  const csvText=await readFile(await csv.path(),'utf8');
+  assert.ok(csvText.includes("'=HYPERLINK") && !csvText.includes('Part.3mf'));
+  await page.locator('#unknownJobs').uncheck();
+  await page.locator('#historyPeriod').selectOption('custom');
+  await page.locator('#historyFrom').fill('2099-01-01');
+  await page.locator('#historyFrom').dispatchEvent('change');
+  assert.equal(await rows.count(),0);
+  await page.locator('#historyPeriod').selectOption('7');
+  assert.equal(await rows.count(),4);
+  await page.locator('#historyPeriod').selectOption('all');
+  await page.locator('#settingsButton').click();
+  await page.locator('#settingsAppearanceTab').click();
+  const [prefs]=await Promise.all([page.waitForEvent('download'),page.locator('#exportSettings').click()]);
+  const exported=JSON.parse(await readFile(await prefs.path(),'utf8'));
+  assert.deepEqual(Object.keys(exported).sort(),['alerts','cameras','display','placement','version']);
+  assert.ok(!JSON.stringify(exported).includes('127.0.0.1'));
+  await page.locator('#settingsCancel').click();
+  await page.locator('#failedJobs').check();
+  assert.equal(await rows.count(),1);
+  assert.equal(await page.locator('#statSuccess').textContent(),'0 %');
+  assert.equal(await rows.first().getAttribute('data-result'),'error');
+  await page.locator('#failedJobs').uncheck();
+  await page.locator('#historyPrinter').selectOption(b);
+  await rows.first().locator('.history-thumbnail img').waitFor();
+  assert.equal(await rows.count(),1);
+  await rows.first().locator('button').click();
+  await page.getByText(/Estimated material.*14\.5/).waitFor();
+  await page.locator('#infoExtras').getByText('Find in printer files').waitFor();
+  await page.locator('#closeInfo').click();
+  await page.locator('#includeOlder').check();
+  assert.equal(await rows.count(),2);
+  assert.equal(await page.evaluate(() => historyPrinterMatches('192.0.2.90',{device:'b'.repeat(64)})),false);
+  await page.locator('#includeOlder').uncheck();
+  await chooseLayout(page,'classic','dark');
+  assert.equal(await rows.first().locator('td').count(),4);
+  assert.equal(await page.locator('#historyPrinter').inputValue(),b);
+  await page.locator('#fleetToggle').click();
+  const first = page.locator('#jobsList li').first();
+  await first.locator('[data-stream]').waitFor();
+  const classic = (await first.locator('.jobs-camera').boundingBox()).width;
+  assert.ok(await first.locator('.fleet-readings').isHidden());
+  await chooseLayout(page,'camera','dark');
+  await first.locator('.fleet-readings').waitFor();
+  assert.match(await first.locator('[data-nozzle]').textContent(),/212/);
+  assert.match(await first.locator('[data-eta]').textContent(),/17/);
+  assert.ok((await first.locator('.jobs-camera').boundingBox()).width > classic * 1.5);
+  await page.locator('[data-fleet-filter="active"]').click();
+  assert.equal(await page.locator('#jobsList li').count(),1);
+  await page.locator('[data-fleet-filter="all"]').click();
+  for (const width of [1024,740,375,320]) {
+    await page.setViewportSize({width,height:800});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),'fleet overflow '+width);
+  }
+  await page.locator('#historyTab').click();
+  await rows.first().waitFor();
+  assert.equal(await rows.first().locator('td').count(),5);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),'history overflow');
+  assert.deepEqual(errors,[]);
+  await page.close();
+}
+
 async function main() {
   const fixture = spawn('python', ['-B', path.join(__dirname, 'camera_simulator.py')], {
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -20,6 +217,12 @@ async function main() {
     })]);
     const urls = JSON.parse(line);
     browser = await chromium.launch({channel:'chrome', headless:true});
+    await checkLayout(browser, urls.panel);
+    if (process.env.FF_LAYOUT_ONLY) {
+      await checkFleetAndHistory(browser, urls);
+      console.log('PASS: shared layout, themes, fleet cameras, history previews, weights, native page and printing lock.');
+      return;
+    }
     const context = await browser.newContext({colorScheme:'dark',viewport:{width:1024,height:800}});
     const stats = async () => (await fetch(urls.stats)).json();
     const waitForClose = async () => {
@@ -30,6 +233,7 @@ async function main() {
       throw Error('Camera did not close');
     };
     const page = await context.newPage();
+    let activeJobToken;
     let monitorPreviewCalls = 0;
     await page.route(url => url.pathname.includes('/preview/') && !url.searchParams.has('printer'), route => {
       if (++monitorPreviewCalls === 1) return route.fulfill({status:404});
@@ -51,6 +255,7 @@ async function main() {
       const response = await route.fetch();
       const telemetry = await response.json();
       if (telemetry.printers[0]?.printing) {
+        activeJobToken = telemetry.printers[0].jobToken;
         telemetry.printers.push(
           {host:'192.0.2.51', name:'AD5X', state:'PAUSED', status:'Paused', percent:38, layer:19, layerTotal:50,
            printing:true, observedAt:Date.now()/1000, file:'Badge holder.3mf', cameraUrl:urls.direct},
@@ -102,6 +307,19 @@ async function main() {
     const expandMonitor = monitorCamera.getByRole('button', {name:'Enlarge camera'});
     const liveImage = monitorCamera.locator('#cameraImage');
     const monitorSessions = (await stats()).sessions;
+    await chooseLayout(page,'camera','light');
+    await liveImage.waitFor({state:'visible'});
+    assert.ok(await page.locator('#printerTools #job #pausePrint').isVisible());
+    assert.ok((await liveImage.boundingBox()).width > (await page.locator('#printerTools').boundingBox()).width);
+    for (const width of [1487, 1024, 840, 736, 375, 320]) {
+      await page.setViewportSize({width,height:800});
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'overflow at ' + width);
+      assert.ok((await page.locator('#job').boundingBox()).y < (await page.locator('#readingsPanel').boundingBox()).y);
+    }
+    await page.setViewportSize({width:1024,height:800});
+    await chooseLayout(page,'classic','orca');
+    assert.equal((await stats()).sessions, monitorSessions);
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
     const beforeZoom = await liveImage.evaluate(image => image.src);
     await expandMonitor.click();
     await viewer.locator('#cameraImage').waitFor({state:'visible'});
@@ -112,7 +330,13 @@ async function main() {
     assert.ok(await expandMonitor.evaluate(button => button === document.activeElement));
     assert.equal((await stats()).sessions, monitorSessions);
     const monitorHeight = (await jobPanel.boundingBox()).height;
-    const monitorCameraHeight = (await monitorCamera.boundingBox()).height;
+    assert.equal(await page.locator('html').getAttribute('data-tall-job-card'), 'on');
+    assert.ok(monitorHeight >= 210);
+    await page.evaluate(() => {document.documentElement.dataset.tallJobCard = 'off';});
+    const compactJobHeight = (await jobPanel.boundingBox()).height;
+    const compactCameraHeight = (await monitorCamera.boundingBox()).height;
+    assert.ok(compactJobHeight < monitorHeight);
+    await page.evaluate(() => {document.documentElement.dataset.tallJobCard = 'on';});
     const monitorLayer = await jobPanel.locator('#layers').textContent();
     const capture = process.env.FF_JOBS_CAPTURE || process.env.FF_GRID_CAPTURE;
     if (capture) await page.locator('main').screenshot({path:capture + '-monitor.png'});
@@ -141,8 +365,8 @@ async function main() {
       await creator.locator(':scope > :not(.jobs-camera)').evaluateAll(elements => elements.map(node => node.className)));
     assert.equal(await creator.locator('[data-layer]').textContent(), monitorLayer);
     await creator.locator('[data-stream]').waitFor({state:'visible'});
-    assert.equal((await creator.locator('.jobs-camera').boundingBox()).height, monitorCameraHeight);
-    assert.equal((await creator.boundingBox()).height, monitorHeight);
+    assert.equal((await creator.locator('.jobs-camera').boundingBox()).height, compactCameraHeight);
+    assert.equal((await creator.boundingBox()).height, compactJobHeight);
     assert.ok(await creator.getByRole('heading').evaluate(heading => heading === document.activeElement));
     assert.equal(await idle.locator('.jobs-file').textContent(), 'No active print job');
     assert.ok(await idle.locator('.jobs-fallback').isVisible());
@@ -245,15 +469,15 @@ async function main() {
       commands.push(route.request().postDataJSON());
       return route.fulfill({json:{state:'Acknowledged'}});
     });
-    const activeFile = await creator.locator('.jobs-file').textContent();
+    assert.match(activeJobToken, /^[a-f0-9]{32}$/);
     await creator.getByRole('button',{name:'Pause',exact:true}).click();
     await creator.getByText('Printer confirmed · Acknowledged', {exact:true}).waitFor();
-    assert.deepEqual(commands, [{action:'pause',file:activeFile}]);
+    assert.deepEqual(commands, [{action:'pause',job:activeJobToken}]);
     await creator.getByRole('button',{name:'Cancel',exact:true}).click();
     assert.equal(commands.length, 1);
     await creator.getByRole('button',{name:'Cancel print?',exact:true}).click();
     await creator.getByText('Printer confirmed · Acknowledged', {exact:true}).waitFor();
-    assert.deepEqual(commands.at(-1), {action:'cancel',file:activeFile});
+    assert.deepEqual(commands.at(-1), {action:'cancel',job:activeJobToken});
     const currentStream = creator.locator('[data-stream]');
     await currentStream.evaluate(stream => { window.trackedStream = stream; });
     const activeFrame = await creator.locator('.jobs-camera').boundingBox();
@@ -459,12 +683,16 @@ async function main() {
     assert.equal((await fetch(new URL('/simulator/busy', urls.stats))).status, 204);
     await reopened.locator('#status').filter({hasText:/^Busy$/}).waitFor();
     assert.ok(await repeatFromMonitor.isHidden());
+    const busyHeight = (await monitorJob.boundingBox()).height;
+    await reopened.evaluate(() => {document.documentElement.dataset.tallJobCard = 'off';});
     const compactHeight = (await monitorJob.boundingBox()).height;
+    await reopened.evaluate(() => {document.documentElement.dataset.tallJobCard = 'on';});
+    assert.ok(compactHeight < busyHeight);
     const settingsCamera = reopened.getByRole('dialog', {name:'Camera', exact:true});
     const openCamera = monitorJob.getByRole('button', {name:'Camera', exact:true});
     await openCamera.click();
     await settingsCamera.waitFor({state:'visible'});
-    assert.equal((await monitorJob.boundingBox()).height, compactHeight);
+    assert.equal((await monitorJob.boundingBox()).height, busyHeight);
     await settingsCamera.getByRole('button', {name:'Close', exact:true}).click();
     if (capture) await monitorJob.screenshot({path:capture + '-monitor-busy.png'});
     await reopened.locator('#fleetToggle').click();
@@ -687,6 +915,7 @@ async function main() {
     await direct.waitForFunction(() => !document.querySelector('#camera').hidden);
     await directSettings.getByRole('button', {name:'Close', exact:true}).click();
     const directSessions = (await stats()).direct_sessions;
+    assert.ok(await directCamera.locator('#cameraSnapshot').isHidden());
     const directViewer = direct.locator('#jobsCameraDialog');
     await directCamera.getByRole('button', {name:'Enlarge camera'}).click();
     await directViewer.locator('#cameraImage').waitFor({state:'visible'});
@@ -715,6 +944,7 @@ async function main() {
     await waitForClose();
     assert.equal((await stats()).camera_commands, 0);
     assert.deepEqual(errors, []);
+    await checkFleetAndHistory(browser, urls);
     console.log('PASS: camera, fleet, catalog pagination, history names, saved display settings, and printer editing.');
   } finally {
     if (browser) await browser.close();

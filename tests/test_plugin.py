@@ -141,7 +141,11 @@ class FakePrinter:
                 return
             stream = connection.makefile("rb")
             while True:
-                line = stream.readline()
+                try:
+                    line = stream.readline()
+                except ConnectionResetError:
+                    # The client may cancel a read when the upload gate closes.
+                    return
                 if not line:
                     return
                 text = line.decode("utf-8", "replace").strip()
@@ -191,6 +195,24 @@ def request(port, path, method="GET", headers=None, body=None):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_snapshot_bounds_https_reads_and_handles_split_markers(self):
+        block = b"head\xff\xd8image\xff\xd9footer"
+        with patch.object(plugin.http.client, "HTTPSConnection") as https:
+            conn = https.return_value
+            response = conn.getresponse.return_value
+            response.status = 200
+            response.read1.side_effect = io.BytesIO(b"x" * 32768).read1
+            self.assertIsNone(plugin.read_snapshot("https://127.0.0.1/frame", limit=16001))
+            self.assertEqual(sum(call.args[0] for call in response.read1.call_args_list), 16001)
+            https.assert_called_once_with("127.0.0.1", None, timeout=3)
+            conn.close.assert_called_once()
+            response.read1.side_effect = [block[:5], block[5:12], block[12:]]
+            self.assertEqual(plugin.read_snapshot("https://127.0.0.1/frame"), b"\xff\xd8image\xff\xd9")
+            with patch.object(plugin.time, "monotonic", side_effect=[100, 104]):
+                response.read1.reset_mock()
+                self.assertIsNone(plugin.read_snapshot("https://127.0.0.1/frame"))
+                response.read1.assert_not_called()
+
     def test_upload_multipart_has_storage_only_flag_and_exact_length(self):
         content = b"; Storage-only upload fixture\n"
         with patch.object(plugin.http.client, "HTTPConnection") as factory:
@@ -701,11 +723,21 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(data["temperatures"][0]["nozzle"], 205.3)
 
     def test_upload_pauses_monitoring(self):
-        self.server.begin_upload()
+        bridge = plugin.FlashForgeService()
+        bridge._server = self.server
+        self.wait_for_status()
+        ctx = SimpleNamespace(name="private-temporary-file.3mf")
+        bridge.on_lifecycle_event(orca.LifecycleEvent.UploadStarted, ctx)
+        status, body, _ = request(plugin.WEB_PORT, self.url("telemetry"))
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["transfer"], "sending")
+        self.assertNotIn(ctx.name, body.decode())
         status, body, _ = request(plugin.WEB_PORT, self.url("status"))
         self.assertEqual(status, 503)
         self.assertIn("sending a print job", json.loads(body)["error"])
-        self.server.finish_upload()
+        bridge.on_lifecycle_event(orca.LifecycleEvent.UploadFinished, ctx)
+        status, body, _ = request(plugin.WEB_PORT, self.url("telemetry"))
+        self.assertEqual(json.loads(body)["transfer"], "resumed")
         self.wait_for_status()
 
     def test_stale_upload_self_heals(self):
@@ -759,7 +791,7 @@ class ServerTests(unittest.TestCase):
                                       {"Origin": origin, "X-FlashForge-Tab-Action": "discover"})
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(body)["printers"], [device])
-        with patch.object(plugin.FlashForge, "status", return_value={"info": {"model": device["name"]}, "transport": "HTTP"}):
+        with patch.object(plugin.FlashForge, "status", return_value={"info": {"model": device["name"], "serial": device["serial"]}, "transport": "HTTP"}):
             status, body, _ = request(plugin.WEB_PORT, self.url("test-printer"), "POST",
                                       {"Origin": origin, "X-FlashForge-Tab-Action": "test-printer"},
                                       json.dumps({**device, "code": "demo"}))
@@ -830,6 +862,24 @@ class ServerTests(unittest.TestCase):
                                            "cameraReported": False, "telemetry": True})
         code, _, _ = request(plugin.WEB_PORT, "/127.0.0.2/diagnostics", method="POST", headers=headers)
         self.assertEqual(code, 409)
+
+    def test_separate_diagnostics_resolves_default_and_rejects_bad_serial(self):
+        headers = {"Origin": f"http://{plugin.WEB_HOST}:{plugin.WEB_PORT}",
+                   "X-FlashForge-Tab-Action": "diagnostics"}
+        self.server.placement = "flashforge"
+        code, page, _ = request(plugin.WEB_PORT, "/flashforge/")
+        self.assertIn(b'name="default-printer" content="127.0.0.1"', page)
+        code, data, _ = request(plugin.WEB_PORT, "/flashforge/diagnostics", "POST", headers)
+        self.assertEqual(code, 200, data)
+        self.assertTrue(json.loads(data)["authenticated"])
+        headers["X-FlashForge-Tab-Action"] = "test-printer"
+        payload = {"host": "127.0.0.1", "serial": "WRONG", "code": "code"}
+        code, data, _ = request(plugin.WEB_PORT, "/flashforge/test-printer", "POST", headers, json.dumps(payload))
+        self.assertEqual(code, 400)
+        self.assertIn("serial number", json.loads(data)["error"])
+        payload["serial"] = "SN12345"
+        code, data, _ = request(plugin.WEB_PORT, "/flashforge/test-printer", "POST", headers, json.dumps(payload))
+        self.assertEqual(code, 200, data)
 
     def test_successful_connection_check_resumes_polling_after_permission_denial(self):
         monitor = self.server.monitors["127.0.0.1"]
@@ -2079,6 +2129,27 @@ class SwitchViewTests(unittest.TestCase):
         plugin.PORT, plugin.API_PORT, plugin.WEB_PORT = self.saved
         self.folder.cleanup()
 
+    def test_restore_inside_device_and_return_from_speed_dial(self):
+        custom = "http://127.0.0.1:6080/ui"
+        self.preset.values["print_host_webui"] = custom
+        self.service.switch_view()
+        token = self.service.profile_info()["token"]
+        with self.assertRaises(ValueError):
+            self.service.restore_native("127.0.0.1", "f"*64)
+        self.service.restore_native("127.0.0.1", token)
+        self.assertEqual(self.preset.values["print_host_webui"], custom)
+        self.restart_service()
+        self.service.restore_selected_view()
+        self.assertEqual(self.preset.values["print_host_webui"], custom)
+        self.service._server.language_for = lambda: "en"
+        self.service.execute()
+        self.assertEqual(self.preset.values["print_host_webui"], plugin.monitor_url("127.0.0.1"))
+        self.assertEqual(self.preset.values["print_host"], "127.0.0.1")
+        self.assertNotIn("print_host", self.transaction.values)
+        self.preset.values["print_host_webui"] = "http://127.0.0.1:7070/"
+        self.service.restore_selected_view()
+        self.assertEqual(self.preset.values["print_host_webui"], "http://127.0.0.1:7070/")
+
     def test_native_browser_url_keeps_monitor_open(self):
         message = self.service.switch_view()
         self.assertIn("FlashForge Device Tab", message)
@@ -2314,15 +2385,16 @@ class SwitchViewTests(unittest.TestCase):
                 self.service._view_worker.join(timeout=2)
         self.assertFalse(self.service._view_worker.is_alive())
 
-    def test_apply_settings_updates_profile(self):
+    def test_apply_settings_does_not_retarget_an_existing_profile(self):
         self.saved_config = []
         self.service.save_config = lambda value: self.saved_config.append(json.loads(value))
         self.preset.values["print_host_webui"] = plugin.monitor_url("127.0.0.1")
         endpoint = self.service.apply_settings([{"host": "192.168.1.99", "code": "newcode",
                                                   "name": "Second"}])
         self.assertEqual(endpoint, "192.168.1.99")
-        self.assertEqual(self.preset.values["print_host"], "192.168.1.99")
-        self.assertEqual(self.preset.values["print_host_webui"], plugin.monitor_url("192.168.1.99"))
+        self.assertEqual(self.preset.values["print_host"], "127.0.0.1")
+        self.assertEqual(self.preset.values["print_host_webui"], plugin.monitor_url("127.0.0.1"))
+        self.assertEqual(self.transaction.values, {})
         saved = self.saved_config[0]
         self.assertEqual(saved["flashforge_host"], "192.168.1.99")
         self.assertEqual(saved["check_code"], "newcode")
@@ -2332,6 +2404,37 @@ class SwitchViewTests(unittest.TestCase):
     def test_apply_settings_rejects_public_address(self):
         with self.assertRaises(ValueError):
             self.service.apply_settings([{"host": "1.1.1.1", "code": "code"}])
+
+    def test_reorder_and_initial_setup_do_not_retarget_native_sending(self):
+        hosts = ["192.168.218.11", "192.168.218.12", "192.168.218.13"]
+        self.preset.values.update(print_host=hosts[2], print_host_webui=plugin.monitor_url(hosts[2]))
+        initial = self.preset.values.copy()
+        self.service.save_config = lambda value: self.config.update(json.loads(value))
+        self.service._server.settings_for = lambda: (hosts[0], "")
+        self.service._server.printers = lambda: self.config["printers"]
+        self.service.apply_settings([{"host": hosts[i]} for i in [1, 0, 2]])
+        self.service.restore_selected_view()
+        self.assertEqual(self.preset.values, initial)
+        self.assertNotIn("print_host", self.transaction.values)
+        self.service._server.settings_for = lambda: ("", "")
+        self.preset.values["print_host_webui"] = plugin.monitor_url(plugin.SETUP_PAGE)
+        self.service.apply_settings([{"host": hosts[0]}], first=True)
+        self.assertEqual(self.preset.values["print_host"], hosts[2])
+        self.assertNotIn("print_host", self.transaction.values)
+
+    def test_legacy_pages_are_not_native_web_interfaces(self):
+        self.service.switch_view()
+        saved = self.service._page_store
+        native = "http://127.0.0.1:8080/flashforge/127.0.0.1/web/"
+        for port in plugin.LEGACY_WEB_PORTS:
+            for suffix in ("", "web/"):
+                old = f"http://127.0.0.1:{port}/flashforge/127.0.0.1/{suffix}"
+                saved.write_text(json.dumps({self.preset.name: old}), encoding="utf-8")
+                self.assertEqual(plugin.monitor_identity(old), "127.0.0.1")
+                self.assertEqual(self.service.native_page("127.0.0.1"), "http://127.0.0.1")
+                self.assertEqual(self.service.original_page(self.preset.name, native), native)
+                self.assertEqual(self.service.original_page(self.preset.name, old), "")
+        self.assertIsNone(plugin.monitor_identity(native))
 
     def test_apply_settings_preserves_creator_serial_and_older_entries(self):
         saved = []

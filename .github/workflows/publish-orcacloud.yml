@@ -5,7 +5,6 @@ on:
     types: [published]
 
 permissions:
-  id-token: write
   contents: read
 
 env:
@@ -15,15 +14,56 @@ env:
   DESCRIPTION_FILE: "docs/orca-cloud.md"
 
 jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build and verify the single-file distribution
+        run: |
+          New-Item -ItemType Directory -Path verified
+          Copy-Item -Recurse tests verified/tests
+          python tools/build_release.py flashforge_device_tab.py verified/flashforge_device_tab.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s verified/tests
+      - name: Check panel regressions
+        run: node --test verified/tests/panel-regressions.test.cjs verified/tests/ux-fixes.test.cjs
+      - name: Install browser test runner
+        run: npm install --no-save --ignore-scripts --no-package-lock playwright@1.62.1
+      - name: Check upload destinations
+        run: node verified/tests/fleet-upload-browser.cjs
+      - name: Check camera and printer workflows in Chrome
+        run: node verified/tests/camera-browser.cjs
+      - name: Record verified build hash
+        id: build
+        run: |
+          $hash = (Get-FileHash verified/flashforge_device_tab.py -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+    outputs:
+      sha256: ${{ steps.build.outputs.sha256 }}
+
   publish:
+    needs: verify
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Publish release to OrcaCloud
+        env:
+          VERIFIED_SHA256: ${{ needs.verify.outputs.sha256 }}
         run: |
           set -euo pipefail
           python3 tools/build_release.py "$PLUGIN_FILE" "$PLUGIN_TARGET"
+          echo "$VERIFIED_SHA256  $PLUGIN_TARGET" | sha256sum --check -
           oidc_token="$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=orcacloud" | jq -r .value)"
           version="${GITHUB_REF_NAME#v}"

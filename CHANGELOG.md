@@ -1,5 +1,62 @@
 ﻿# Changelog
 
+## 1.16.0
+
+- Keep a continuous print together across a brief idle reading or a long
+  interrupted pause when the printer's observations support it. Keep real
+  repeat jobs separate and distinguish missing time from zero.
+- Filter history totals and CSV by printer, file, date and outcome. Show how
+  many results are known. Inspect the event timeline, open a file search and
+  optionally include matching history from a printer's former address.
+- Archive model previews locally. Optionally keep a timestamped completion
+  frame from a direct printer camera. Images share a 64 MiB limit.
+- Show the monitored printer and OrcaSlicer destination when they differ.
+  Report transfer and polling state. Restore the original Device page per
+  profile and return through Speed Dial.
+- Review a redacted capability report before copying it. Access supported
+  chamber lights from the camera header and see selected model-specific
+  error descriptions.
+- Export preferences without connection details and opt into first-layer,
+  extended pause and attention reminders.
+
+## 1.15.1
+
+- Choose Classic or Modern once for Monitor, All printers and Print History.
+  Keep the existing Camera focus selection and saved panel choices on upgrade.
+- Compare printers in a responsive grid with large camera or model previews,
+  progress, remaining time and compact readings.
+- Review print outcomes, durations and available model previews in Modern
+  history. Load previews for visible rows from the matching printer's current
+  catalog when file previews are enabled.
+- Save the printer's estimated filament weight for new jobs when available.
+  Keep older records intact and display a dash for missing estimates.
+
+## 1.15.0
+
+- Choose Classic or Camera focus under Settings → Appearance. Keep existing
+  Classic panel preferences and store Camera focus choices separately.
+- Give a connected camera more room. Show time left alongside progress,
+  add compact five-minute nozzle and bed traces, and retain the full chart.
+- Open files by default. Keep manual controls visible while idle and lock
+  them during a print or pause in Camera focus.
+- Follow OrcaSlicer's reported theme with a system fallback. Both layouts
+  also support explicit light, dark and system choices.
+
+## 1.14.6
+
+- Keep native upload destinations unchanged when printers are reordered or removed.
+  Bind file operations to the displayed printer and block ambiguous stored file paths.
+- Interrupt background TCP reads during native uploads. Recover from missed
+  upload completion events and protect history from late writes after reload.
+- Recover from lost telemetry and obsolete monitor links. Check the configured
+  serial number and resolve diagnostics in the separate FlashForge tab.
+- Mark stale fleet readings, preserve confirmed print durations during outages
+  and notify once when a job finishes while the printer is still busy.
+- Require supported AD5X firmware for motion and handle numeric printer errors.
+- Reset the plaintext connection editor on close and improve Save button contrast.
+- Limit snapshot reads, handle HTTPS and show snapshot failures in the camera view.
+  External streams no longer offer a snapshot from a different camera.
+
 ## 1.14.5
 
 - Check that the observed print job is still current before sending pause, resume, or cancel from Monitor or All printers.
