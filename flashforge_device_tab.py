@@ -4,7 +4,7 @@
 # name = "FlashForge Device Tab"
 # description = "Follow local FlashForge prints in OrcaSlicer's Device or FlashForge tab."
 # author = "Max"
-# version = "1.14.5"
+# version = "1.16.0"
 # ///
 import base64
 import errno
@@ -22,7 +22,7 @@ import tempfile
 import threading
 import time
 import zipfile
-from collections import deque
+from collections import Counter, deque
 from contextlib import contextmanager
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -72,7 +72,11 @@ IDLE_POLL_INTERVAL = 15
 HISTORY_LIMIT = 500
 HISTORY_CHECKPOINT = 30
 MAX_JOB_GAP = 180
-NOTIFICATIONS = {"finished": True, "cancelled": True, "error": True, "offline": False}
+NOTIFICATIONS = {"finished": True, "cancelled": True, "error": True, "offline": False,
+                 "firstLayer": False, "paused": False, "attention": False, "capture": False,
+                 "archive": True}
+HISTORY_IDLE_WINDOW = 35
+HISTORY_IMAGE_BUDGET = 64 * 1024 * 1024
 
 # The Orca upload worker must not be held hostage by a monitor request that is
 # already talking to the printer, so the drain wait is short and best-effort.
@@ -132,7 +136,7 @@ function t(message, fields = {}) {
 def render_page(page, language, **slots):
     data = json.dumps({"messages": TRANSLATIONS.get(language, {}), "states": STATES}, ensure_ascii=False)
     values = {"language": language, "translations": data.replace("<", r"\u003c"),
-              "translationScript": UI_TRANSLATION_SCRIPT, **slots}
+              "translationScript": UI_TRANSLATION_SCRIPT, "defaultPrinter": "", **slots}
     return re.sub(r"\{\{(t:)?([^{}]+)\}\}",
                   lambda match: escape(translate(language, match[2])) if match[1] else values[match[2]], page)
 
@@ -174,7 +178,8 @@ FLEET_JOB_CONTENT = JOB_CARD_CONTENT.substitute(
             <button type="button" data-clear-bed data-icon="check" hidden>{{t:Bed is clear}}</button>
             <a data-files data-icon="arrow" hidden>{{t:Browse files}}</a>
             <a data-repeat data-icon="refresh" hidden>{{t:Print again}}</a>''',
-    extra='''<details><summary>{{t:Job details}}</summary><dl></dl><ol class="jobs-events"></ol></details>
+    extra='''<div class="fleet-readings" hidden><span data-nozzle></span><span data-bed></span><span data-speed></span></div>
+          <details><summary>{{t:Job details}}</summary><dl></dl><ol class="jobs-events"></ol></details>
           <p class="jobs-meta" data-job-result role="status"></p>''',
     print_buttons='''<button type="button" data-print-action data-icon="pause" hidden></button>
             <button type="button" class="danger" data-print-cancel data-icon="stop" hidden>{{t:Cancel}}</button>''',
@@ -188,6 +193,7 @@ MONITOR_JOB_CONTENT = JOB_CARD_CONTENT.substitute(
             </div>
             <div class="monitor-job-tools">
               <button class="jobs-link" id="cameraOpen" type="button" data-icon="camera" aria-haspopup="dialog">{{t:Camera}}</button>
+              <button class="jobs-link" id="quickLight" type="button" data-icon="light" aria-pressed="false" title="{{t:Chamber light}}" aria-label="{{t:Chamber light}}" hidden></button>
               <button class="jobs-link" id="monitorHistory" type="button" data-icon="history" aria-label="{{t:Print History}}" title="{{t:Print History}}" hidden></button>
             </div>''',
     filename='''<button class="jobs-file" id="openJob" type="button" hidden></button>
@@ -212,6 +218,7 @@ PAGE = r'''<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{printer}}</title>
+<meta name="default-printer" content="{{defaultPrinter}}">
 <style>
 :root {
   color-scheme: light;
@@ -300,7 +307,7 @@ details .tool-body { border-top: 1px solid var(--line); }
 .history-table th, .history-table td { padding: 7px 9px; text-align: left; border-bottom: 1px solid var(--line); }
 .history-table th:nth-child(2) { width: 23ch; }
 .history-table th:nth-child(3) { width: 13ch; }
-.history-table th:nth-child(4) { width: 14ch; }
+.history-table th:last-child { width: 14ch; }
 .history-table .history-filename {
   display: block; max-width: 100%; padding: 0; border: 0; background: transparent;
   color: var(--blue); font-weight: 600; text-align: start; line-height: 1.35; overflow-wrap: anywhere;
@@ -584,7 +591,7 @@ dialog.settings #settingsForm {display:flex;max-height:calc(90vh - 2px);padding:
 .settings-fields input[type="checkbox"] {margin:2px 0;accent-color:var(--blue)}
 #settingsFooter {flex:none;background:var(--panel);border-top:1px solid var(--line);padding:10px 20px}
 #settingsFooter .settings-actions {margin:0}
-#settingsSave {color:var(--panel)}
+#settingsSave,#setupSave {color:var(--panel)}
 #settingsSaveStatus {margin:0 0 8px;overflow-wrap:anywhere}
 @media(max-width:520px) {
   #settingsLayout {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);min-height:0}
@@ -800,15 +807,440 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 :root[data-density="compact"] .jobs-body,
 :root[data-density="compact"] .file-name {padding-block:6px}
 :root[data-density="compact"] .chart {height:126px}
+/* Keep the saved 'camera' layout key for users of the original monitor design. */
+.reading-trend,#singlePrinterName,#printingNote {display:none}
+:root[data-monitor-layout="camera"] #singlePrinterName:not(:empty) {
+  display:block;font-weight:600;max-width:min(38vw,320px);overflow:hidden;
+  white-space:nowrap;text-overflow:ellipsis;font-size:clamp(14px,1.22vw,19px)
+}
+:root[data-monitor-layout="camera"] {
+  --bg:#f1f4f6;--panel:#fff;--line:#cdd7de;--track:#dbe5e8;--blue:#006e61;
+  --text:#19232d;--muted:#52636f;--ok:#007464;--danger:#a52730;
+  --bed-series:#af5416;--gap:clamp(10px,1.15vw,18px);--inset:clamp(16px,1.95vw,30px);
+  --action:#007568;--on-action:white;--curve:10px
+}
+:root[data-monitor-layout="camera"][data-theme="dark"] {
+  --bg:#13181e;--panel:#212830;--line:#3a4651;--track:#404c59;--text:#f3f6fa;
+  --muted:#bdc9d4;--blue:#81efda;--ok:#81efda;--danger:#ff9391;
+  --bed-series:#ffc18d;--action:#57d9bf;--on-action:#102523
+}
+:root[data-monitor-layout="camera"][data-density="compact"] {--gap:7px;--inset:14px}
+:root[data-monitor-layout="camera"] main {max-width:1710px;padding:0 clamp(10px,1.15vw,20px) 20px}
+:root[data-monitor-layout="camera"] .tabs {margin:0 0 var(--gap);align-items:center;gap:6px 12px}
+:root[data-monitor-layout="camera"] .view-tabs button {
+  font-size:clamp(14px,1.27vw,19px);padding:clamp(13px,1.15vw,18px) clamp(10px,1.5vw,24px);
+  border:0;border-bottom:3px solid transparent;border-radius:0;color:var(--text);background:none
+}
+:root[data-monitor-layout="camera"] .view-tabs button[aria-current="page"] {border-color:var(--blue)}
+:root[data-monitor-layout="camera"] .view-actions {padding:0;gap:clamp(5px,1vw,16px)}
+:root[data-monitor-layout="camera"] .view-actions button {font-size:0;padding:8px;color:var(--text)}
+:root[data-monitor-layout="camera"] .view-actions button::before {width:22px;height:22px;margin:0}
+:root[data-monitor-layout="camera"] .tabs button:hover {color:var(--blue)}
+:root[data-monitor-layout="camera"] #devicePicker {font-size:clamp(14px,1.15vw,18px);padding:7px 12px;max-width:min(230px,48vw)}
+:root[data-monitor-layout="camera"] #monitor {
+  grid-template-columns:minmax(0,1.78fr) minmax(365px,1fr);gap:var(--gap);align-items:start;
+  font-size:clamp(14px,1.25vw,19px)
+}
+:root[data-monitor-layout="camera"] #monitor .panel {border-radius:var(--curve);min-width:0}
+:root[data-monitor-layout="camera"] #monitor .section-icon {color:var(--text);width:1.28em;height:1.28em;flex:none}
+:root[data-monitor-layout="camera"] #monitor .panel-title {font-size:1.04em;padding:1em 1.15em;line-height:1.25}
+:root[data-monitor-layout="camera"] #monitor summary.panel-title {display:flex;align-items:center;gap:.7em}
+:root[data-monitor-layout="camera"] #monitor summary.panel-title::before {
+  order:5;flex:0 0 7px;height:7px;margin-left:auto;transform:rotate(45deg) translate(-2px,-2px)
+}
+:root[data-monitor-layout="camera"] #monitor details[open] > summary.panel-title::before {transform:rotate(225deg)}
+:root[data-monitor-layout="camera"] #monitor .foldable-meta {font-size:.84em;margin-left:auto}
+:root[data-monitor-layout="camera"] #monitor .foldable-panel:not([open]) .panel-title::before {margin-left:0}
+:root[data-monitor-layout="camera"] #monitor .manual-summary {margin-left:0;text-align:left;justify-content:start}
+:root[data-monitor-layout="camera"] #monitor #manualPanel[data-printing] summary {cursor:default}
+:root[data-monitor-layout="camera"] #monitor #manualPanel[data-printing] summary::before {visibility:hidden}
+#manualPanel[data-printing] :is(.manual-summary,#manualBody) {display:none}
+#manualPanel[data-printing] #printingNote {display:inline;color:var(--muted);font-size:.88em;font-weight:400}
+#manualPanel[data-printing] #printingNote::before {content:"•";margin-right:.72em}
+:root[data-monitor-layout="camera"] #monitor .monitor-main {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap)}
+:root[data-monitor-layout="camera"] #monitor #files-section {order:0}
+:root[data-monitor-layout="camera"] #monitor #manualPanel {order:1}
+:root[data-monitor-layout="camera"] #monitor #manualPanel:not([data-printing]) {order:-1}
+#monitor #jobPanel:not(.jobs-card) {
+  grid-column:1;min-block-size:0;min-width:0;position:relative;display:grid;grid-template-columns:minmax(0,1fr);
+  align-content:start;gap:var(--gap)
+}
+#jobPanel:not(.jobs-card) #camera {
+  grid-area:auto;width:100%;position:relative;aspect-ratio:auto;overflow:hidden;
+  padding:7px;background:var(--panel);border:1px solid var(--line);border-radius:var(--curve)
+}
+#jobPanel:not(.jobs-card) #camera .jobs-media-frame {position:relative;border-radius:6px;background:#0b0f13}
+#jobPanel:not(.jobs-card) #cameraImage {
+  position:relative;display:block;width:100%;height:auto;max-height:76vh;min-height:min(37vw,45vh);object-fit:contain
+}
+#jobPanel:not(.jobs-card) #camera .jobs-camera-tools {top:12px;right:12px;gap:8px}
+#jobPanel:not(.jobs-card) #camera .jobs-camera-tools button {width:36px;height:36px;background:#111921d9;color:#fff;border:1px solid #ffffff47}
+#jobPanel:not(.jobs-card) #camera .jobs-camera-tools svg {width:20px;height:20px}
+#jobPanel:not(.jobs-card) #camera .jobs-camera-tools button:hover {border-color:#fff}
+#jobPanel:not(.jobs-card) #camera figcaption {left:16px;bottom:16px;font-size:13px;max-width:94%}
+#jobPanel:not(.jobs-card) #camera figcaption:has(#snapshotError:empty) {display:none}
+#jobPanel:not(.jobs-card) #cameraOpen {text-align:left;font-size:1em;padding:1em;border-radius:var(--curve);font-weight:600}
+#jobPanel:not(.jobs-card):has(#camera:not([hidden])) #cameraOpen {
+  position:absolute;z-index:2;top:20px;left:20px;background:#111921db;color:white;
+  border:1px solid #ffffff38;padding:7px 12px;font-size:.95em;border-radius:6px
+}
+#jobPanel:not(.jobs-card):has(#camera:not([hidden])) #cameraOpen::before {color:#81efda;background:currentColor}
+#jobPanel:not(.jobs-card) #cameraOpen:hover {border-color:var(--blue)}
+:root[data-monitor-layout="camera"] #printerTools {
+  display:flex;flex-direction:column;gap:0;min-width:0;padding:var(--inset);
+  border:1px solid var(--line);border-radius:var(--curve);background:var(--panel)
+}
+#printerTools #job {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.65em .5em;
+  align-items:center;position:relative;min-width:0;padding-bottom:1.3em;
+  --preview:clamp(68px,7vw,108px)
+}
+#printerTools #job :is(.jobs-media,.jobs-body,.jobs-file-row,#jobMetrics,#time,#jobMeta) {display:contents;font-size:inherit;color:inherit}
+#printerTools #job .jobs-fallback svg {width:42%;height:auto}
+#printerTools #job .jobs-fallback span {font-size:clamp(10px,.87vw,13px)}
+#printerTools #job .jobs-model {position:absolute;inset:0 auto auto 0;width:var(--preview);height:var(--preview);margin:0}
+#printerTools #job .jobs-model img {object-fit:contain}
+#printerTools #job .jobs-file {grid-area:1/1/2/-1;margin-left:calc(var(--preview) + 1em);align-self:end;
+  font-size:1.36em;line-height:1.24;font-weight:650;min-width:0;max-width:calc(100% - var(--preview) - 1em);overflow-wrap:anywhere;min-height:1.3em}
+#printerTools #job .jobs-printer-heading {grid-area:2/1/3/-1;padding-left:calc(var(--preview) + 1.36em);
+  min-height:calc(var(--preview) - 2.4em);margin:0;align-items:flex-start;gap:.25em}
+#printerTools #job-title {position:absolute;overflow:hidden;clip-path:inset(50%);width:1px;height:1px}
+#printerTools #job .connection {font-size:1.04em;white-space:normal;overflow-wrap:anywhere}
+#printerTools #job .connection::before {width:9px;height:9px}
+#printerTools #job .jobs-link {border:none;background:none;color:var(--blue);font-size:.91em}
+#printerTools #job .jobs-percent {grid-area:3/1;color:var(--blue);font-size:clamp(38px,3.8vw,60px);line-height:1.14;letter-spacing:-.03em}
+#printerTools #job #remaining {grid-area:3/2;text-align:right;font-size:1.33em;line-height:1.2;overflow-wrap:anywhere}
+#printerTools #job #remaining small {display:block;margin-top:.25em;font-size:.73em;font-weight:400;color:var(--muted)}
+#printerTools #job progress {grid-area:4/1/5/-1;height:clamp(10px,1.07vw,16px);border-radius:16px}
+#printerTools #job progress::-webkit-progress-value,#printerTools #job progress::-webkit-progress-bar {border-radius:16px}
+#printerTools #layers {grid-area:5/1}
+#printerTools #finishTime {grid-area:5/2;text-align:right}
+#printerTools #job :is(#elapsed,#filament) {font-size:.76em;color:var(--muted);overflow-wrap:anywhere}
+#printerTools #elapsed {grid-area:6/1}
+#printerTools #filament {grid-area:6/2;text-align:right}
+#printerTools #job :is(.jobs-last,.jobs-completion-hint,.jobs-actions,#actionStatus,#timeHint) {
+  grid-column:1/-1;min-width:0;font-size:.93em;overflow-wrap:anywhere
+}
+#printerTools #job .jobs-last {grid-row:3}
+#printerTools #job .jobs-completion-hint {grid-row:4}
+#printerTools #job #jobActions {display:flex;gap:.8em;padding:0;margin-top:.7em}
+#printerTools #job #jobActions:not(:has(button:not([hidden]))) {display:none}
+#printerTools #jobActions button {min-width:0;flex:1.45 1 0;padding:.77em .28em;font-size:1.05em;
+  background:var(--action);color:var(--on-action);font-weight:600;border:1px solid transparent;border-radius:7px}
+#printerTools #jobActions #cancelPrint {flex:1 1 0;background:none;color:var(--danger);border-color:var(--danger)}
+#printerTools #jobActions #cancelPrint.armed {background:#a53135;color:white}
+#printerTools #jobActions button:hover {filter:brightness(.91)}
+#printerTools #jobActions button:disabled {opacity:.55}
+:root[data-monitor-layout="camera"] #printerTools > :is(details.panel,#nativePage) {
+  border:none;border-top:1px solid var(--line);border-radius:0;background:transparent
+}
+:root[data-monitor-layout="camera"] #printerTools > details.panel > summary.panel-title {padding:1.06em 3px;background:transparent}
+:root[data-monitor-layout="camera"] #printerTools #readingsPanel {position:relative;padding-bottom:0;order:0}
+#printerTools #readingsPanel .readouts {display:flex;flex-direction:column;gap:1.25em;padding:0 3px 1.4em}
+#printerTools #readingsPanel .readout {display:flex;align-items:center;gap:.6em;min-width:0}
+#printerTools #readingsPanel dt {display:flex;align-items:center;gap:.65em;color:var(--text);font-size:1em;max-width:51%;overflow-wrap:anywhere}
+#printerTools #readingsPanel dt::before {content:"";flex:none;width:1.22em;height:1.22em;background:currentColor;mask:var(--read-icon) center/contain no-repeat}
+#printerTools #readingsPanel dd {flex:1;display:flex;align-items:center;justify-content:end;gap:.25em;margin:0;min-width:0;font-size:1em}
+#printerTools #readingsPanel dd span {white-space:nowrap;color:var(--muted)}
+#printerTools #readingsPanel dd strong {font-size:1.16em;color:var(--text);white-space:nowrap}
+#printerTools .connection-footer {padding:0;border:0;position:absolute;top:1.47em;right:1.9em;font-size:.8em;max-width:40%}
+:root[data-monitor-layout="camera"] #printerTools #readingsPanel[open] summary.panel-title {padding-right:43%}
+#printerTools #readingsPanel[open] summary::before {position:absolute;right:5px;width:7px}
+#printerTools #freshness {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#printerTools .connection-meta {min-width:0}
+#printerTools .reading-trend {display:block;flex:1;min-width:0;max-width:185px;height:1.35em;color:var(--blue);margin:0 .6em}
+#printerTools #bedTrend {color:var(--bed-series)}
+#monitor.stale .reading-trend {visibility:hidden}
+#printerTools #temperaturesPanel .tool-body {padding:0 0 1em}
+#printerTools #temperaturesPanel .chart-trend {font-size:.76em}
+#printerTools > #nativePage {display:block;font-size:1.03em;font-weight:600;text-decoration:none;padding:1.15em 3px}
+#printerTools > #nativePage:hover {text-decoration:underline}
+#printerTools > #nativePage::before {margin-right:.72em}
+:root[data-monitor-layout="camera"] #printerTools #printerDetails:not([open]) summary {padding-bottom:0}
+:root[data-monitor-layout="camera"] #printerTools #printerDetails .detail-groups {padding-inline:0}
+@media(min-width:821px) {
+  :root[data-monitor-layout="camera"] #printerTools {position:sticky;top:min(8px,calc(100vh - var(--rail-height,0px) - 8px))}
+}
+@media(max-width:820px) {
+  :root[data-monitor-layout="camera"] #monitor {grid-template-columns:minmax(0,1fr)}
+  #monitor #jobPanel:not(.jobs-card),:root[data-monitor-layout="camera"] #monitor .monitor-main {display:contents}
+  :root[data-monitor-layout="camera"] #monitor {position:relative}
+  #monitor #jobPanel:not(.jobs-card) #camera,#monitor #jobPanel:not(.jobs-card) #cameraOpen {order:-6}
+  :root[data-monitor-layout="camera"] #printerTools {order:-5}
+  #jobPanel:not(.jobs-card) #cameraImage {max-height:55vh}
+  :root[data-monitor-layout="camera"] .view-tabs button {font-size:13px;padding:12px 8px}
+  :root[data-monitor-layout="camera"] .view-actions button::before {width:18px;height:18px}
+  :root[data-monitor-layout="camera"] #devicePicker {font-size:13px}
+}
+@media(max-width:490px) {
+  :root[data-monitor-layout="camera"] #printerTools {padding:12px}
+  #printerTools #job {--preview:58px}
+  #printerTools #job .jobs-file {font-size:1.18em}
+  #printerTools #job .jobs-printer-heading {padding-left:calc(var(--preview) + 1.18em)}
+  #printerTools #readingsPanel .readout {gap:.4em}
+  #printerTools .reading-trend {margin:0 .2em}
+  #printerTools #job #remaining {font-size:1.18em}
+  #printerTools #readingsPanel dt {max-width:43%}
+  #printerTools #jobActions button {font-size:.95em}
+  :root[data-monitor-layout="camera"] #monitor summary.panel-title {flex-wrap:wrap;font-size:14px;gap:6px}
+  :root[data-monitor-layout="camera"] .view-tabs {flex-wrap:wrap}
+  #printerTools .connection-footer {font-size:.77em;max-width:35%}
+  #printerTools .foldable-title {white-space:normal}
+}
+/* Lucide: Thermometer, Heater, Fan, Gauge, Box
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The MIT License (MIT) for icons derived from the Feather project
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+#printerTools #singleNozzle,.fleet-readings [data-nozzle] {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M14%204v10.54a4%204%200%201%201-4%200V4a2%202%200%200%201%204%200Z%22%2F%3E%3C%2Fsvg%3E")}
+#printerTools #bedReading,.fleet-readings [data-bed] {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M11%208c2-3-2-3%200-6%22%2F%3E%3Cpath%20d%3D%22M15.5%208c2-3-2-3%200-6%22%2F%3E%3Cpath%20d%3D%22M6%2010h.01%22%2F%3E%3Cpath%20d%3D%22M6%2014h.01%22%2F%3E%3Cpath%20d%3D%22M10%2016v-4%22%2F%3E%3Cpath%20d%3D%22M14%2016v-4%22%2F%3E%3Cpath%20d%3D%22M18%2016v-4%22%2F%3E%3Cpath%20d%3D%22M20%206a2%202%200%200%201%202%202v10a2%202%200%200%201-2%202H4a2%202%200%200%201-2-2V8a2%202%200%200%201%202-2h3%22%2F%3E%3Cpath%20d%3D%22M5%2020v2%22%2F%3E%3Cpath%20d%3D%22M19%2020v2%22%2F%3E%3C%2Fsvg%3E")}
+#printerTools #fanReading {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M10.827%2016.379a6.082%206.082%200%200%201-8.618-7.002l5.412%201.45a6.082%206.082%200%200%201%207.002-8.618l-1.45%205.412a6.082%206.082%200%200%201%208.618%207.002l-5.412-1.45a6.082%206.082%200%200%201-7.002%208.618l1.45-5.412Z%22%2F%3E%3Cpath%20d%3D%22M12%2012v.01%22%2F%3E%3C%2Fsvg%3E")}
+#printerTools #speedReading,.fleet-readings [data-speed] {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m12%2014%204-4%22%2F%3E%3Cpath%20d%3D%22M3.34%2019a10%2010%200%201%201%2017.32%200%22%2F%3E%3C%2Fsvg%3E")}
+#printerTools #chamberReading {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M21%208a2%202%200%200%200-1-1.73l-7-4a2%202%200%200%200-2%200l-7%204A2%202%200%200%200%203%208v8a2%202%200%200%200%201%201.73l7%204a2%202%200%200%200%202%200l7-4A2%202%200%200%200%2021%2016Z%22%2F%3E%3Cpath%20d%3D%22m3.3%207%208.7%205%208.7-5%22%2F%3E%3Cpath%20d%3D%22M12%2022V12%22%2F%3E%3C%2Fsvg%3E")}
+/* Shared modern layout. Use the same DOM and event handlers in both layouts. */
+:root[data-monitor-layout="camera"] #jobs {gap:var(--gap);padding-top:0;--pad:clamp(12px,1.15vw,19px)}
+:root[data-monitor-layout="camera"] #jobs .fleet-toolbar {gap:10px;align-items:center}
+:root[data-monitor-layout="camera"] #jobs :is(.fleet-filters,.fleet-tools) {gap:8px}
+:root[data-monitor-layout="camera"] #jobs :is(.fleet-filters,.fleet-tools) :is(button,input),:root[data-monitor-layout="camera"] #history .history-controls :is(select,input[type="search"]) {
+  border-radius:7px;min-height:38px;padding:8px 12px;font-size:14px
+}
+:root[data-monitor-layout="camera"] #jobs .fleet-filters button {color:var(--text);border-color:transparent}
+:root[data-monitor-layout="camera"] #jobs .fleet-filters button:hover {background:var(--panel)}
+:root[data-monitor-layout="camera"] #jobs .fleet-filters button[aria-pressed="true"],:root[data-monitor-layout="camera"] #fleetCameras[aria-pressed="true"] {
+  color:var(--blue);border-color:color-mix(in srgb,var(--blue) 55%,var(--line));
+  background:color-mix(in srgb,var(--blue) 7%,var(--panel))
+}
+:root[data-monitor-layout="camera"] #jobs [data-count] {border-radius:8px;font-size:.88em;font-weight:600;color:inherit;padding:1px 5px;
+  background:color-mix(in srgb,currentColor 10%,transparent)}
+:root[data-monitor-layout="camera"] #jobs [data-fleet-filter]:not([data-fleet-filter="all"])::before {
+  content:"";width:7px;height:7px;background:var(--muted);border-radius:50%
+}
+:root[data-monitor-layout="camera"] #jobs .fleet-filters [data-fleet-filter="active"]::before {background:var(--ok)}
+:root[data-monitor-layout="camera"] #jobs .fleet-filters [data-fleet-filter="attention"]::before {background:var(--warn)}
+:root[data-monitor-layout="camera"] #jobsList {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));
+  gap:var(--gap);align-items:start
+}
+:root[data-monitor-layout="camera"] #jobsList .jobs-card {
+  min-width:0;padding:var(--pad);display:grid;grid-template-areas:none;
+  grid-template-columns:56px minmax(0,1fr);gap:10px 12px;align-items:center;
+  font-size:clamp(14px,1.07vw,17px);border-radius:var(--curve);overflow-wrap:anywhere
+}
+:root[data-monitor-layout="camera"] #jobsList :is(.jobs-media,.jobs-body) {display:contents}
+:root[data-monitor-layout="camera"] #jobsList .jobs-card :is(.jobs-body > *,.jobs-model-actions,.jobs-camera) {grid-column:1/-1}
+:root[data-monitor-layout="camera"] #jobsList .jobs-card .jobs-printer-heading {grid-row:1;align-items:center;margin:0;gap:8px}
+:root[data-monitor-layout="camera"] #jobsList .jobs-printer-identity {align-items:center;gap:4px 12px}
+:root[data-monitor-layout="camera"] #jobsList h3 {font-size:1.16em;font-weight:650}
+:root[data-monitor-layout="camera"] #jobsList .jobs-state {font-size:.92em;align-items:center;line-height:1.3}
+:root[data-monitor-layout="camera"] #jobsList .jobs-state::before {flex-basis:8px;height:8px}
+:root[data-monitor-layout="camera"] #jobsList [data-monitor] {font-size:.88em;display:flex;flex-direction:row-reverse;align-items:center;gap:6px;max-width:43%}
+:root[data-monitor-layout="camera"] #jobsList [data-monitor]::before {margin:0;flex:none}
+:root[data-monitor-layout="camera"] #jobsList .jobs-card .jobs-camera {grid-row:2;aspect-ratio:16/10;position:relative;align-self:start;max-height:52vh}
+:root[data-monitor-layout="camera"] #jobsList .jobs-camera .jobs-media-frame {background:#0b0f13;border-radius:7px}
+:root[data-monitor-layout="camera"] #jobsList .jobs-camera figcaption {left:10px;bottom:10px;padding:4px 9px;font-size:12px}
+:root[data-monitor-layout="camera"] #jobsList .jobs-camera figcaption::before {content:"";display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:#76eed0}
+:root[data-monitor-layout="camera"] #jobsList .jobs-camera-tools {gap:6px;top:10px;right:10px}
+:root[data-monitor-layout="camera"] #jobsList .jobs-camera-tools button {border-radius:6px;background:#111921db;color:white;border:1px solid #ffffff47;width:34px;height:34px}
+:root[data-monitor-layout="camera"] #jobsList .jobs-camera-tools svg {width:18px;height:18px}
+:root[data-monitor-layout="camera"] #jobsList .jobs-model {grid-row:3;grid-column:1;height:52px;align-self:center;border-radius:7px;background:var(--bg)}
+:root[data-monitor-layout="camera"] #jobsList .jobs-fallback span {display:none}
+:root[data-monitor-layout="camera"] #jobsList .jobs-fallback svg {width:26px;height:26px}
+:root[data-monitor-layout="camera"] #jobsList .jobs-card .jobs-file-row {grid-column:2;grid-row:3;align-items:center;min-width:0;min-height:52px}
+:root[data-monitor-layout="camera"] #jobsList .jobs-file {font-size:1.02em;line-height:1.33}
+:root[data-monitor-layout="camera"] #jobsList .jobs-percent {font-size:1.8em;font-weight:650;letter-spacing:-.03em}
+:root[data-monitor-layout="camera"] #jobsList .jobs-card progress {height:9px;grid-row:4}
+:root[data-monitor-layout="camera"] #jobsList .row.jobs-meta {grid-row:5;font-size:.95em;line-height:1.4;gap:5px 8px}
+:root[data-monitor-layout="camera"] #jobsList [data-eta] {font-size:1.07em;color:var(--text)}
+:root[data-monitor-layout="camera"] #jobsList .jobs-card .fleet-readings {grid-row:6;display:flex;gap:8px 20px;align-items:center;flex-wrap:wrap;
+  padding-top:12px;border-top:1px solid var(--line);font-size:.95em}
+:root[data-monitor-layout="camera"] #jobsList .fleet-readings span {display:inline-flex;align-items:center;gap:.45em;white-space:nowrap}
+:root[data-monitor-layout="camera"] #jobsList .fleet-readings span::before {content:"";width:1.24em;height:1.24em;mask:var(--read-icon) center/contain no-repeat;background:var(--muted)}
+:root[data-monitor-layout="camera"] #jobsList .fleet-readings [data-nozzle]::before {background:var(--blue)}
+:root[data-monitor-layout="camera"] #jobsList .fleet-readings [data-bed]::before {background:var(--bed-series)}
+:root[data-monitor-layout="camera"] #jobsList .jobs-card .jobs-model-actions {grid-row:7;gap:10px;padding:4px 0 0}
+:root[data-monitor-layout="camera"] #jobsList .jobs-model-actions button {flex:1 1 0;min-width:0;font-size:1em;font-weight:600;padding:10px 6px;border-radius:7px}
+:root[data-monitor-layout="camera"] #jobsList [data-print-action] {color:var(--on-action);background:var(--action);border-color:var(--action)}
+:root[data-monitor-layout="camera"] #jobsList [data-print-cancel] {color:var(--danger);border-color:var(--danger);background:transparent}
+:root[data-monitor-layout="camera"] #jobsList .jobs-actions button:hover:enabled {filter:brightness(.91)}
+:root[data-monitor-layout="camera"] #jobsList .jobs-actions a {font-size:.92em}
+:root[data-monitor-layout="camera"] #jobsList .jobs-actions:not(.jobs-model-actions) {gap:5px 18px}
+:root[data-monitor-layout="camera"] #jobsList .jobs-last,:root[data-monitor-layout="camera"] #jobsList details,:root[data-monitor-layout="camera"] #jobsList [data-job-result],:root[data-monitor-layout="camera"] #jobsList .jobs-completion-hint {font-size:.9em}
+:root[data-monitor-layout="camera"] #jobsList :is(details summary,[data-retry],[data-clear-bed]) {color:var(--blue);padding-block:5px}
+:root[data-monitor-layout="camera"] #jobsList details {min-width:0}
+:root[data-monitor-layout="camera"] #jobsList details[open] {border-top:1px solid var(--line)}
+:root[data-monitor-layout="camera"] #jobsList .jobs-card:not(:has(.jobs-camera:not([hidden]))):has([data-preview]:not([hidden])) .jobs-model {
+  grid-area:2/1/3/-1;width:100%;height:auto;aspect-ratio:16/10;max-height:52vh
+}
+:root[data-monitor-layout="camera"] #jobsList .jobs-card:not(:has(.jobs-camera:not([hidden]))):has([data-preview]:not([hidden])) .jobs-file-row {grid-column:1/-1}
+:root[data-monitor-layout="camera"] #jobsList .jobs-card:only-child {width:100%;max-width:820px;justify-self:center}
+:root[data-monitor-layout="camera"] #jobsNotice {border-radius:var(--curve)}
+:root[data-monitor-layout="camera"] #history {background:transparent;border:none;margin:0;--pad:clamp(12px,1.25vw,20px)}
+:root[data-monitor-layout="camera"] #history > summary {display:none}
+:root[data-monitor-layout="camera"] #history > .tool-body {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--gap);padding:0;border:none}
+:root[data-monitor-layout="camera"] #history :is(#historyTotals,#historyStatus,#historyTable) {grid-column:1/-1}
+:root[data-monitor-layout="camera"] #historyTotals {padding:0;border:none;background:none;display:block;margin:0}
+:root[data-monitor-layout="camera"] #totals-title {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+:root[data-monitor-layout="camera"] #historyTotals .readouts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap)}
+:root[data-monitor-layout="camera"] #historyTotals .readout {display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 14px;
+  padding:var(--pad);border:1px solid var(--line);border-radius:var(--curve);background:var(--panel)}
+:root[data-monitor-layout="camera"] #historyTotals dt {font-size:clamp(13px,1vw,16px);min-width:0;overflow-wrap:anywhere}
+:root[data-monitor-layout="camera"] #historyTotals dd {font-size:clamp(20px,1.95vw,32px);font-weight:620;margin:0;line-height:1.2}
+:root[data-monitor-layout="camera"] #historyTotals #statSuccess {color:var(--ok)}
+:root[data-monitor-layout="camera"] #historyTotals .readout::before {grid-row:1/3;align-self:center;width:1.7em;height:1.7em;color:var(--blue);margin:0 4px 0 0}
+:root[data-monitor-layout="camera"] #history .history-controls {gap:10px 14px;align-items:center}
+:root[data-monitor-layout="camera"] #history .history-controls label {color:var(--text);font-size:14px;gap:8px}
+:root[data-monitor-layout="camera"] #history .history-controls input[type="checkbox"] {width:16px;height:16px}
+:root[data-monitor-layout="camera"] #historySearch {width:clamp(180px,23vw,370px);min-width:0;max-width:100%}
+:root[data-monitor-layout="camera"] #historyPrinter {max-width:min(100%,370px)}
+:root[data-monitor-layout="camera"] #historyStatus {order:4;margin:0;color:var(--muted);font-size:13px}
+:root[data-monitor-layout="camera"] #historyStatus[data-error] {order:0;color:var(--danger);font-size:14px}
+:root[data-monitor-layout="camera"] #historySummary {margin:0;color:var(--muted);font-size:14px;align-self:center;max-width:34ch;overflow-wrap:anywhere}
+:root[data-monitor-layout="camera"] #historySummary:empty {display:none}
+:root[data-monitor-layout="camera"] #historyTable {max-height:clamp(330px,calc(100vh - 322px),1100px);border-radius:var(--curve);background:var(--panel);border:1px solid var(--line)}
+:root[data-monitor-layout="camera"] #history .history-table {margin:0;font-size:clamp(14px,1.07vw,17px);border-collapse:separate;border-spacing:0}
+:root[data-monitor-layout="camera"] #history .history-table th {position:sticky;z-index:1;top:0;font-size:.91em;font-weight:600;color:var(--muted);
+  background:var(--panel);padding:14px var(--pad);overflow-wrap:anywhere}
+:root[data-monitor-layout="camera"] #history .history-table th:nth-child(2) {width:19%}
+:root[data-monitor-layout="camera"] #history .history-table th:nth-child(3) {width:15%}
+:root[data-monitor-layout="camera"] #history .history-table th:nth-child(4) {width:16%}
+:root[data-monitor-layout="camera"] #history .history-table th:nth-child(5) {width:17%}
+:root[data-monitor-layout="camera"] #historyRows td {vertical-align:middle;overflow-wrap:anywhere;padding:12px var(--pad)}
+:root[data-monitor-layout="camera"] #historyRows tr:last-child td {border:none}
+:root[data-monitor-layout="camera"] #historyRows tr:hover {background:color-mix(in srgb,var(--blue) 4%,var(--panel))}
+:root[data-monitor-layout="camera"] #historyRows .history-filename {font-size:1.02em;color:var(--text);font-weight:600}
+:root[data-monitor-layout="camera"] #historyRows .history-filename:hover {color:var(--blue)}
+:root[data-monitor-layout="camera"] #historyRows .history-printer-name {font-size:.87em;margin-top:5px}
+:root[data-monitor-layout="camera"] #historyRows td:first-child:has(.history-thumbnail) {position:relative;padding-left:calc(64px + var(--pad));height:76px}
+:root[data-monitor-layout="camera"] .history-thumbnail {width:50px;height:50px;position:absolute;top:50%;left:var(--pad);transform:translateY(-50%);
+  background:var(--bg);border:1px solid var(--line);border-radius:7px;display:grid;place-items:center;overflow:hidden}
+:root[data-monitor-layout="camera"] .history-thumbnail svg {height:23px;width:23px;color:var(--muted)}
+:root[data-monitor-layout="camera"] .history-thumbnail:has(img:not([hidden])) svg {display:none}
+:root[data-monitor-layout="camera"] .history-thumbnail img {width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+:root[data-monitor-layout="camera"] #historyRows tr {--outcome:var(--muted)}
+:root[data-monitor-layout="camera"] #historyRows tr[data-result="complete"] {--outcome:var(--ok)}
+:root[data-monitor-layout="camera"] #historyRows tr[data-result="active"] {--outcome:#155e9d}
+:root[data-monitor-layout="camera"][data-theme="dark"] #historyRows tr[data-result="active"] {--outcome:#94caff}
+:root[data-monitor-layout="camera"] #historyRows tr[data-result="error"] {--outcome:var(--danger)}
+:root[data-monitor-layout="camera"] #historyRows tr[data-result="cancelled"] {--outcome:var(--warn)}
+:root[data-monitor-layout="camera"] #historyRows td:last-child span {display:inline-flex;align-items:center;gap:.55em;font-size:.91em;
+  font-weight:600;color:var(--outcome);background:color-mix(in srgb,var(--outcome) 9%,transparent);
+  padding:.38em .72em;border-radius:6px;max-width:100%}
+:root[data-monitor-layout="camera"] #historyRows td:last-child span::before {content:"";flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
+:root[data-monitor-layout="camera"][data-density="compact"] :is(#jobs,#history) {--pad:10px}
+:root[data-monitor-layout="camera"][data-density="compact"] #jobsList .jobs-card {gap:6px 9px}
+:root[data-monitor-layout="camera"][data-density="compact"] #historyRows td {padding-block:6px}
+:root[data-monitor-layout="camera"][data-density="compact"] #historyRows td:first-child:has(.history-thumbnail) {height:61px}
+@media (max-width:900px) {
+  :root[data-monitor-layout="camera"] #history > .tool-body {grid-template-columns:minmax(0,1fr)}
+  :root[data-monitor-layout="camera"] #history .history-table,:root[data-monitor-layout="camera"] #historyRows {display:block}
+  :root[data-monitor-layout="camera"] #history .history-table thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  :root[data-monitor-layout="camera"] #historyRows tr {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px 14px;
+    align-items:center;border-bottom:1px solid var(--line);padding:12px var(--pad)}
+  :root[data-monitor-layout="camera"] #historyRows tr:last-child {border:none}
+  :root[data-monitor-layout="camera"] #historyRows td {padding:0;border:0;color:var(--muted);font-size:13px}
+  :root[data-monitor-layout="camera"] #historyRows td:first-child {grid-area:1/1/2/3;font-size:15px;min-width:0}
+  :root[data-monitor-layout="camera"] #historyRows td:first-child:has(.history-thumbnail) {height:auto;min-height:50px;padding-left:60px}
+  :root[data-monitor-layout="camera"] .history-thumbnail {left:0}
+  :root[data-monitor-layout="camera"] #historyRows td:last-child {grid-area:1/3;justify-self:end}
+  :root[data-monitor-layout="camera"] #historyRows td:nth-child(4) {justify-self:end}
+  :root[data-monitor-layout="camera"] #historyTotals .readout {display:flex;align-items:start;flex-direction:column;justify-content:space-between}
+  :root[data-monitor-layout="camera"] #historyTotals .readout::before {display:none}
+  :root[data-monitor-layout="camera"] #historyTotals dd {font-size:clamp(16px,3vw,23px)}
+}
+@media (max-width:580px) {
+  :root[data-monitor-layout="camera"] #jobs .fleet-tools {justify-content:start}
+  :root[data-monitor-layout="camera"] #jobs :is(.fleet-filters,.fleet-tools) :is(button,input) {font-size:13px;min-height:34px;padding:6px 8px}
+  :root[data-monitor-layout="camera"] #jobs .fleet-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  :root[data-monitor-layout="camera"] #jobs .fleet-filters button {justify-content:center;white-space:normal;overflow-wrap:anywhere}
+  :root[data-monitor-layout="camera"] #fleetSearch {flex-basis:100%}
+  :root[data-monitor-layout="camera"] #history .history-controls > :is(input,select) {width:100%;max-width:100%}
+  :root[data-monitor-layout="camera"] #history .history-controls {gap:10px}
+  :root[data-monitor-layout="camera"] #historyTotals .readouts {gap:6px}
+  :root[data-monitor-layout="camera"] #historyTotals .readout {padding:9px 6px;min-width:0}
+  :root[data-monitor-layout="camera"] #historyTotals dt {font-size:12px}
+  :root[data-monitor-layout="camera"] #historyTotals dd {font-size:clamp(14px,3.8vw,19px);max-width:100%}
+  :root[data-monitor-layout="camera"] #historyRows tr {grid-template-columns:minmax(0,1.45fr) minmax(0,1fr) minmax(0,.8fr);gap:8px 6px}
+  :root[data-monitor-layout="camera"] #historyRows td:first-child {grid-column:1/-1}
+  :root[data-monitor-layout="camera"] #historyRows td:last-child {grid-area:3/1/4/-1;justify-self:start}
+  :root[data-monitor-layout="camera"] #historyRows td:nth-child(4) {text-align:right}
+  :root[data-monitor-layout="camera"] #historyRows td:nth-child(3) {text-align:center}
+}
+#deviceNotice, #errorNotice {margin:0;padding:8px 12px;border:1px solid var(--line);border-radius:8px;
+  background:var(--panel);color:var(--warn);overflow-wrap:anywhere;font-size:14px}
+#deviceNotice[data-transfer] {color:var(--blue)}
+#quickLight[aria-pressed=true] {color:var(--warn)}
+#historyControlsMore {display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+#historyControlsMore select, #historyControlsMore input {min-width:0;max-width:100%;width:auto;
+  color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:8px 10px;font:inherit}
+#historyControlsMore button {white-space:nowrap;padding:8px 11px;font-size:14px}
+[data-icon="download"] {--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5'/%3E%3C/svg%3E")}
+#history .history-controls > *, #history #historyPrinter {min-width:0;max-width:100%}
+#historyScope {margin:0;grid-column:1/-1;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+#historyScope:empty {display:none}
+#historySummary {overflow-wrap:anywhere}
+#infoExtras {display:grid;gap:10px}
+#infoExtras:empty {display:none}
+#infoExtras img {max-height:34vh;max-width:100%;object-fit:contain;justify-self:center;border-radius:6px}
+#infoExtras .event-log {display:grid;gap:5px;border-top:1px solid var(--line);padding-top:10px}
+#infoExtras .event-log div {display:flex;flex-wrap:wrap;gap:6px 12px;justify-content:space-between}
+#infoExtras time {color:var(--muted);font-variant-numeric:tabular-nums}
+#settingsHistory .caption,#settingsMonitor .caption,#settingsAppearance .caption {grid-column:1/-1;overflow-wrap:anywhere}
+#notifyForm label {display:flex;gap:9px;align-items:center}
+#notifyForm input {width:auto;accent-color:var(--blue)}
+#historyControlsMore [hidden] {display:none}
+@media(max-width:600px){#historyControlsMore {width:100%} #historyControlsMore select {flex:1}}
 </style>
 </head>
 <body>
 <main>
   <nav class="tabs" aria-label="{{t:Device navigation}}">
     <div class="view-tabs"><button id="monitorTab" data-icon="monitor">{{t:Monitor}}</button><button id="fleetToggle" data-icon="fleet">{{t:All printers}}</button><button id="historyTab" data-icon="history">{{t:History}}</button>
-    </div><div class="view-actions"><select id="devicePicker" aria-label="{{t:Open printer}}" hidden></select><button id="notificationsButton" data-icon="bell">{{t:Notifications}}</button><button id="settingsButton" data-icon="settings" aria-haspopup="dialog">{{t:Settings}}</button>
+    </div><div class="view-actions"><span id="singlePrinterName"></span><select id="devicePicker" aria-label="{{t:Open printer}}" hidden></select><button id="notificationsButton" data-icon="bell" title="{{t:Notifications}}">{{t:Notifications}}</button><button id="settingsButton" data-icon="settings" title="{{t:Settings}}" aria-haspopup="dialog">{{t:Settings}}</button>
   </div></nav>
   <p class="caption" id="placementNotice" role="status" hidden></p>
+  <p id="deviceNotice" role="status" hidden></p>
+  <p id="errorNotice" role="status" hidden></p>
+  <div class="row" id="recovery" hidden>
+    <span id="recoveryStatus" role="status"></span>
+    <button id="retryReadings" type="button" data-icon="refresh">{{t:Refresh}}</button>
+    <a id="returnToProfile" hidden>{{t:Open printer}}</a>
+  </div>
 
   <section class="panel" id="setup" hidden>
     <h2 class="panel-title">{{t:Set up your first printer}}</h2>
@@ -883,10 +1315,10 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
           <img id="cameraImage" data-stream alt="{{t:Printer camera feed}}" referrerpolicy="no-referrer" hidden>
           <div class="jobs-camera-tools">
             <button id="cameraExpand" type="button" aria-label="{{t:Enlarge camera}}" title="{{t:Enlarge camera}}">''' + CAMERA_EXPAND_ICON + r'''</button>
-            <button id="cameraSnapshot" type="button" data-icon="camera" aria-label="{{t:Save snapshot}}" title="{{t:Save snapshot}}"></button>
+            <button id="cameraSnapshot" type="button" data-icon="camera" aria-label="{{t:Save snapshot}}" title="{{t:Save snapshot}}" hidden></button>
           </div>
         </div>
-        <figcaption>{{t:Live camera}}</figcaption>
+        <figcaption>{{t:Live camera}} <span id="snapshotError" role="status"></span></figcaption>
       </figure>
     </section>
     <div class="monitor-main">
@@ -897,8 +1329,8 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
           <span class="foldable-meta foldable-meta-compact" id="readingsSummaryCompact">{{t:Waiting for readings}}</span>
         </summary>
         <dl class="readouts">
-          <div class="readout" id="singleNozzle"><dt id="nozzleLabel">{{t:Nozzle}}</dt><dd><strong id="nozzle">—</strong> <span class="muted" id="nozzleTarget"></span></dd></div>
-          <div class="readout"><dt>{{t:Bed}}</dt><dd><strong id="bed">—</strong> <span class="muted" id="bedTarget"></span></dd></div>
+          <div class="readout" id="singleNozzle"><dt id="nozzleLabel">{{t:Nozzle}}</dt><dd><canvas class="reading-trend" id="nozzleTrend" width="300" height="52" aria-hidden="true"></canvas><strong id="nozzle">—</strong> <span class="muted" id="nozzleTarget"></span></dd></div>
+          <div class="readout" id="bedReading"><dt>{{t:Bed}}</dt><dd><canvas class="reading-trend" id="bedTrend" width="300" height="52" aria-hidden="true"></canvas><strong id="bed">—</strong> <span class="muted" id="bedTarget"></span></dd></div>
 
           <div class="readout" id="chamberReading" hidden><dt>{{t:Chamber}}</dt><dd id="chamber"></dd></div>
           <div class="readout" id="fanReading" hidden><dt>{{t:Part Cooling Fan}}</dt><dd><strong id="fan"></strong></dd></div>
@@ -1072,12 +1504,25 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
       <div class="history-controls">
         <select id="historyPrinter" aria-label="{{t:Printer}}"><option value="">{{t:All printers}}</option></select>
         <input type="search" id="historySearch" placeholder="{{t:Find a file}}" aria-label="{{t:Find a history entry}}">
+        <div id="historyControlsMore">
+          <select id="historyPeriod" aria-label="{{t:Period}}">
+            <option value="all">{{t:All time}}</option><option value="7">{{t:7 days}}</option>
+            <option value="30">{{t:30 days}}</option><option value="365">{{t:365 days}}</option>
+            <option value="custom">{{t:Date range}}</option>
+          </select>
+          <input type="date" id="historyFrom" aria-label="{{t:From}}" hidden>
+          <input type="date" id="historyUntil" aria-label="{{t:To}}" hidden>
+          <button type="button" id="historyExport" data-icon="download">{{t:Export CSV}}</button>
+        </div>
         <label><input type="checkbox" id="failedJobs"> {{t:Errors and cancellations}}</label>
+        <label><input type="checkbox" id="unknownJobs"> {{t:Unknown Result}}</label>
+        <label id="includeOlderLabel" hidden><input type="checkbox" id="includeOlder"> {{t:Previous addresses}}</label>
       </div>
       <p class="history-summary" id="historySummary"></p>
+      <p id="historyScope"></p>
       <div class="table-wrap" id="historyTable" hidden>
         <table class="history-table" role="table">
-          <thead role="rowgroup"><tr role="row"><th scope="col">{{t:File}}</th><th scope="col">{{t:Started}}</th><th scope="col">{{t:Print Time}}</th><th scope="col">{{t:Result}}</th></tr></thead>
+          <thead role="rowgroup"><tr role="row"><th scope="col">{{t:File}}</th><th scope="col">{{t:Started}}</th><th scope="col">{{t:Print Time}}</th><th scope="col" id="materialColumn" hidden>{{t:Estimated material}}</th><th scope="col">{{t:Result}}</th></tr></thead>
           <tbody id="historyRows" role="rowgroup"></tbody>
         </table>
       </div>
@@ -1125,7 +1570,12 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
       </div>
       <div id="settingsContent">
         <section class="settings-fields" id="settingsAppearance" aria-labelledby="settingsAppearanceTab" hidden>
+          <label for="displayMonitorLayout">{{t:Interface layout}}<select id="displayMonitorLayout">
+            <option value="classic">{{t:Classic}}</option>
+            <option value="camera">{{t:Modern}}</option>
+          </select></label>
           <label for="displayTheme">{{t:Theme}}<select id="displayTheme">
+            <option value="orca">{{t:Match OrcaSlicer}}</option>
             <option value="system">{{t:System theme}}</option>
             <option value="light">{{t:Light theme}}</option>
             <option value="dark">{{t:Dark theme}}</option>
@@ -1134,6 +1584,8 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
             <option value="standard">{{t:Standard}}</option>
             <option value="compact">{{t:Compact}}</option>
           </select></label>
+          <button type="button" id="exportSettings">{{t:Export preferences}}</button>
+          <p class="caption">{{t:No printer or camera credentials}}</p>
         </section>
         <section class="settings-fields" id="settingsMonitor" aria-labelledby="settingsMonitorTab" hidden>
           <label for="displayPlacement">{{t:Tab placement}}<select id="displayPlacement" aria-describedby="displayPlacementHint" disabled>
@@ -1154,6 +1606,8 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
           <label>{{t:Bed}}<input type="checkbox" data-chart-choice="bed"></label>
           <label>{{t:Bed Target}}<input type="checkbox" data-chart-choice="bedTarget"></label>
           <label for="displayPrinterDetails">{{t:Printer details}}<input type="checkbox" id="displayPrinterDetails"></label>
+          <button type="button" id="restorePage" hidden>{{t:Restore printer page}}</button>
+          <p class="caption" id="restoreHint" hidden>{{t:Return via Speed Dial → FlashForge Device Tab}}</p>
         </section>
         <section class="settings-fields" id="settingsFleet" aria-labelledby="settingsFleetTab" hidden>
           <label for="displayFleetCameras">{{t:Live cameras}}<select id="displayFleetCameras">
@@ -1177,6 +1631,9 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
         </section>
         <section class="settings-fields" id="settingsHistory" aria-labelledby="settingsHistoryTab" hidden>
           <label for="displayHistoryTotals">{{t:Totals}}<input type="checkbox" id="displayHistoryTotals"></label>
+          <label>{{t:Save model previews}}<input type="checkbox" id="archivePreviews" disabled></label>
+          <label>{{t:Photo at completion}}<input type="checkbox" id="captureFinish" disabled></label>
+          <p class="caption">{{t:Direct printer camera only}} · 64 MB</p>
         </section>
         <section id="settingsPrinters" aria-labelledby="settingsPrintersTab">
           <div id="printerFields"></div>
@@ -1228,11 +1685,14 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 <p id="slotStatus" role="status"></p>
 <div class="row"><button type="button" id="dismissSlot">{{t:Cancel}}</button><button type="submit" id="saveSlot" data-icon="check">{{t:Save}}</button></div>
 </form></dialog>
-<dialog class="settings" id="infoDialog"><div class="tool-body"><h2 id="infoTitle"></h2><div id="infoBody"></div>
+<dialog class="settings" id="infoDialog"><div class="tool-body"><h2 id="infoTitle"></h2><div id="infoBody"></div><div id="infoExtras"></div>
   <div class="settings-actions"><button id="copyReport" data-icon="copy" hidden>{{t:Copy report}}</button><button id="closeInfo">{{t:Close}}</button></div></div></dialog>
 <dialog class="settings" id="notifyDialog"><form id="notifyForm"><h2>{{t:Host notifications}}</h2>
 <label><input type="checkbox" name="finished"> {{t:Print finished}}</label><label><input type="checkbox" name="cancelled"> {{t:Print cancelled}}</label>
 <label><input type="checkbox" name="error"> {{t:Printer error}}</label><label><input type="checkbox" name="offline"> {{t:Offline for at least one minute}}</label>
+<label><input type="checkbox" name="firstLayer"> {{t:Check the first layer}}</label>
+<label><input type="checkbox" name="paused"> {{t:Paused for 5 minutes}}</label>
+<label><input type="checkbox" name="attention"> {{t:Attention}}</label>
 <p id="notifyStatus" role="status"></p><div class="settings-actions"><button type="button" id="closeNotify">{{t:Cancel}}</button><button type="submit" data-icon="check">{{t:Save}}</button></div></form></dialog>
 <script id="plugin-translations" type="application/json">{{translations}}</script>
 <script>
@@ -1241,6 +1701,8 @@ const el = id => document.getElementById(id);
 const stateLabel = value => t(Object.hasOwn(states, value) ? states[value] : value);
 const jobActionLabel = action => t({pause:'Pause', resume:'Resume', cancel:'Cancel'}[action] || action);
 const formatLocales = [uiLocale, uiLocale === 'eu' ? 'es-ES' : 'en-GB'];
+const shortMinutes = new Intl.NumberFormat(formatLocales, {style:'unit',unit:'minute',unitDisplay:'short'});
+const readingTime = new Intl.RelativeTimeFormat(formatLocales,{style:'short'});
 const weightFormat = new Intl.NumberFormat(formatLocales, {style:'unit', unit:'gram', maximumFractionDigits:2});
 const fileCountLabel = count => uiLocale === 'en-US' ? count + (count === 1 ? ' file' : ' files')
   : t("Files: {count}", {count});
@@ -1248,7 +1710,7 @@ const displayKey = 'ff-display-settings';
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 const chartLineKeys = ['nozzle','nozzleTarget','bed','bedTarget'];
 const defaults = {
-  theme:'system', density:'standard', cardSize:'medium', rows:3, previews:true,
+  monitorLayout:'classic', theme:'orca', density:'standard', cardSize:'medium', rows:3, previews:true,
   tallJobCard:true, monitorChart:true, chartLayout:'shared', chartRange:30, chartLines:chartLineKeys,
   printerDetails:true, fleetDetails:true, fleetWaitForRemoval:true, historyTotals:true
 };
@@ -1258,7 +1720,8 @@ function readDisplaySettings() {
   if (!saved) return {...defaults};
   const chartLines = Array.isArray(saved.chartLines) ? chartLineKeys.filter(key => saved.chartLines.includes(key)) : [];
   return {
-    theme:['system','light','dark'].includes(saved.theme) ? saved.theme : defaults.theme,
+    monitorLayout:saved.monitorLayout === 'camera' ? 'camera' : 'classic',
+    theme:['orca','system','light','dark'].includes(saved.theme) ? saved.theme : defaults.theme,
     density:['standard','compact'].includes(saved.density) ? saved.density : defaults.density,
     cardSize:['small','medium','large'].includes(saved.cardSize) ? saved.cardSize : defaults.cardSize,
     rows:Number.isInteger(saved.rows) && saved.rows >= 1 && saved.rows <= 6 ? saved.rows : defaults.rows,
@@ -1275,9 +1738,15 @@ function readDisplaySettings() {
   };
 }
 let display = readDisplaySettings();
+function resolvedTheme(choice, agent, systemDark) {
+  if (choice === 'dark' || choice === 'light') return choice;
+  const host = choice === 'orca' && /\bBBL-Slicer\/\S+\s+\((dark|light)\)/i.exec(agent);
+  return host ? host[1].toLowerCase() : systemDark ? 'dark' : 'light';
+}
 function applyDisplayStyles() {
   const root = document.documentElement;
-  root.dataset.theme = display.theme === 'system' ? (systemTheme.matches ? 'dark' : 'light') : display.theme;
+  root.dataset.theme = resolvedTheme(display.theme, navigator.userAgent, systemTheme.matches);
+  root.dataset.monitorLayout = display.monitorLayout;
   root.dataset.density = display.density;
   root.dataset.cardSize = display.cardSize;
   root.dataset.tallJobCard = display.tallJobCard ? 'on' : 'off';
@@ -1304,6 +1773,7 @@ function finishAt(seconds, stamp) {
 }
 let infoRevision = 0;
 function showInfo(title, body, copy = false) {
+  el('infoExtras')?.replaceChildren();
   el('infoTitle').textContent = title;
   el('infoBody').textContent = body;
   el('copyReport').hidden = !copy;
@@ -1327,13 +1797,17 @@ async function diagnose(host) {
   const revision = showInfo(t("Connection check"), t("Reading printer status…"));
   const current = () => el('infoDialog').open && revision === infoRevision;
   try {
-    const url = host ? new URL('/' + encodeURIComponent(host) + '/diagnostics', location.origin) : endpoint('/diagnostics');
+    const url = host ? jobEndpoint('/diagnostics', host) : endpoint('/diagnostics');
+    url.searchParams?.set('capabilities','1');
     const data = await postLocal('diagnostics', url);
     if (!current()) return;
-    showInfo(t("Connection check"), ['FlashForge Device Tab 1.14.5', t("Transport: {transport}", {transport:data.transport}), t("Status: received"),
+    showInfo(t("Device capabilities"), ['FlashForge Device Tab 1.16.0' + (data.orca ? ' · OrcaSlicer ' + data.orca : ''),
+      [data.model,data.firmware].filter(Boolean).join(' · '),
+      t("Transport: {transport}", {transport:data.transport}), t("Status: received"),
       t("Authenticated readings: {availability}", {availability:data.authenticated ? t("available") : t("unavailable")}),
-      t("Camera URL: {status}", {status:data.cameraReported ? t("reported; stream not tested") : t("not reported")})].join('\n'), true);
-  } catch (error) { if (current()) showInfo(t("Connection check"), error.message, true); }
+      ...Object.entries(data.capabilities || {}).map(([label,value]) => t(label) + ' · ' + (value === 'CheckCode' ? t("Enter your CheckCode in the plugin settings") : t(value)))
+    ].filter(Boolean).join('\n'), true);
+  } catch (error) { if (current()) showInfo(t("Connection check"), error.message); }
 }
 el('diagnose').onclick = () => diagnose();
 el('notificationsButton').onclick = async () => {
@@ -1341,7 +1815,7 @@ el('notificationsButton').onclick = async () => {
   save.disabled = true;
   el('notifyStatus').textContent = '';
   el('notifyDialog').showModal();
-  try {const {notifications} = await getJson('/settings'); for (const [key,v] of Object.entries(notifications)) form.elements[key].checked = v; save.disabled = false;}
+  try {const {notifications} = await getJson('/settings'); for (const item of form.querySelectorAll('input[name]')) item.checked = !!notifications[item.name]; save.disabled = false;}
   catch(error) {el('notifyStatus').textContent = error.message;}
 };
 el('closeNotify').onclick = () => el('notifyDialog').close();
@@ -1431,7 +1905,13 @@ function updateLight(light) {
   button.disabled = lightState === null || lightPending;
   button.setAttribute('aria-pressed', String(lightState === true));
   button.textContent = lightPending ? t("Setting light…") : lightState ? t("Light on") : t("Light off");
+  const quick = el('quickLight');
+  quick.hidden = button.hidden;
+  quick.disabled = button.disabled;
+  quick.title = button.textContent;
+  quick.setAttribute('aria-pressed',String(lightState === true));
 }
+el('quickLight').onclick = () => el('cameraLight').click();
 el('cameraLight').onclick = async () => {
   if (lightState === null || lightPending) return;
   const target = !lightState;
@@ -1444,10 +1924,18 @@ el('cameraLight').onclick = async () => {
   } catch (error) { el('lightStatus').textContent = error.message; }
   finally { lightPending = false; updateLight(lightState); }
 };
+const maxReadingAge = 30;
+function readingAge(observedAt) {
+  return observedAt == null ? null : Math.max(0, Math.floor(Date.now()/1000-observedAt));
+}
 function updateAge() {
-  const age = lastObservation == null ? null : Math.max(0, Math.floor(Date.now()/1000-lastObservation));
-  el('freshness').textContent = age == null ? t("Waiting for readings") : t("Last reading: {seconds} s ago", {seconds:age});
-  if (age > 30 && !connectionFailure) {
+  const age = readingAge(lastObservation);
+  if (!el('jobs').hidden && Date.now() >= nextFleetExpiry) renderJobs();
+  const freshness = el('freshness');
+  freshness.title = age == null ? t("Waiting for readings") : t("Last reading: {seconds} s ago", {seconds:age});
+  freshness.textContent = display.monitorLayout === 'camera' && age != null
+    ? readingTime.format(-age,'second') : freshness.title;
+  if (age > maxReadingAge && !connectionFailure) {
     el('status').textContent = t("Readings delayed");
     setReadingsSummary(t("Readings delayed"));
     updateTemperatureTrend();
@@ -1456,12 +1944,18 @@ function updateAge() {
     showSlots(lastSlots);
     updateLight(null);
     updateActions({}, true);
+    el('time').hidden = true;
+    el('timeHint').hidden = true;
+    jobReady = false;
+    updateJobReprint();
   }
 }
 setInterval(updateAge,1000);
 
-const selectedPrinter = new URL(location.href).searchParams.get('printer');
 const separateTab = location.pathname === '/flashforge/';
+const explicitPrinter = new URL(location.href).searchParams.get('printer');
+// Keep every request on the same device, even if a different tab reorders the fleet.
+const selectedPrinter = explicitPrinter || (separateTab && document.querySelector('meta[name="default-printer"]').content);
 const setupTab = location.pathname === '/setup/';
 const nativePage = el('nativePage');
 function endpoint(path) {
@@ -1585,6 +2079,7 @@ function updateTemperatureTrend(now = Date.now()) {
 }
 
 function drawChart() {
+  if (display.monitorLayout === 'camera') drawReadingTrends();
   updateLegend();
   const series = visibleTemperatureSeries();
   const separate = display.chartLayout === 'separate';
@@ -1725,6 +2220,37 @@ for (const canvas of [chart, chartBed]) {
   canvas.onpointermove = sampleTemperaturePlot;
   canvas.onpointerleave = () => {el('chartSample').textContent = '';};
 }
+let nativeToken = '';
+function updateDestination(data) {
+  const notice = el('deviceNotice'), profile = data.profile || {};
+  const current = fleetPrinters.find(p=>p.current);
+  const recipient = fleetPrinters.find(p=>p.host === profile.host);
+  const lines = [];
+  nativeToken = !explicitPrinter && !separateTab ? profile.token || '' : '';
+  el('restorePage').hidden = el('restoreHint').hidden = !nativeToken;
+  el('restorePage').disabled = data.transfer === 'sending';
+  if (view === 'monitor' && current && profile.host !== current.host && (data.profile || fleetPrinters.length > 1)) {
+    const pretty = p=>p.name && p.name !== p.host ? p.name + ' (' + p.host + ')' : p.host;
+    lines.push(t("Monitoring") + ' · ' + pretty(current),
+      t("OrcaSlicer destination") + ' · ' + (recipient ? pretty(recipient) : profile.host || t("Not confirmed")));
+  }
+  notice.toggleAttribute('data-transfer',!lines.length);
+  if (data.transfer) lines.push(data.transfer === 'sending' ? t("OrcaSlicer is sending a file") : t("Monitoring resumed"));
+  notice.textContent = lines.join('   /   ');
+  notice.hidden = !lines.length;
+}
+el('restorePage').onclick = async () => {
+  if (!nativeToken || !confirm(t("Restore printer page") + '?\n' + t("Return via Speed Dial → FlashForge Device Tab"))) return;
+  el('restorePage').disabled = true;
+  try {
+    const response = await fetch(endpoint('/restore-page'), {method:'POST',
+      headers:{'X-FlashForge-Tab-Action':'restore-page','X-Device-Profile':nativeToken},signal:AbortSignal.timeout(10000)});
+    if (!response.ok) throw Error((await response.json()).error);
+    settingsDialog.close();
+    showInfo(t("Restore printer page"),t("Return via Speed Dial → FlashForge Device Tab"));
+  } catch(error) {el('settingsSaveStatus').textContent = error.message;}
+  finally {el('restorePage').disabled = false;}
+};
 async function updateTools() {
   if (setupTab) return;
   updateHistory();
@@ -1738,13 +2264,27 @@ async function updateTools() {
     updateTemperatureTrend();
     if (Array.isArray(data.printers)) {
       fleetPrinters = data.printers;
+      updateDestination(data);
+      telemetryFailure = '';
       applyView();
+      if (catalogLoaded) openReprintFromUrl();
     }
     drawChart();
+    reportedCameraSource = '';
+    if (data.cameraUrl) {
+      try { reportedCameraSource = new URL(data.cameraUrl).href; } catch {}
+    }
+    updateSnapshotButton();
     if (data.cameraUrl && !el('cameraUrl').value && !el('cameraUrl').matches(':focus')) {
       el('cameraUrl').value = data.cameraUrl;
     }
-  } catch {
+  } catch (error) {
+    telemetryFailure = error.status === 409 ? 'profile' : 'telemetry';
+    nativeToken = '';
+    el('deviceNotice').hidden = el('restorePage').hidden = el('restoreHint').hidden = true;
+    reportedCameraSource = '';
+    updateSnapshotButton();
+    applyView();
     setTemperatureTrend(t("Trend unavailable"));
     drawChart();
   }
@@ -1758,14 +2298,17 @@ async function updateHistory() {
     historyData = await getJson('/history');
     renderHistory();
   } catch {
+    el('historyStatus').setAttribute('data-error','');
     el('historyStatus').textContent = t("Print history is temporarily unavailable.");
   } finally {
     historyLoading = false;
   }
 }
 el('historySearch').oninput = renderHistory;
-el('failedJobs').onchange = renderHistory;
+for (const id of ['failedJobs','unknownJobs','historyPeriod','historyFrom','historyUntil','includeOlder'])
+  el(id).onchange = renderHistory;
 el('historyPrinter').onchange = event => {
+  el('includeOlder').checked = false;
   historyFilter = event.target.value;
   replaceViewAddress();
   renderHistory();
@@ -1777,8 +2320,190 @@ function appendFilename(label, name) {
     label.append(part);
   }
 }
+// Fetch previews only for visible rows on known, online printers. The file
+// catalog is live, not a record of what was on the printer at print time.
+let historyImages;
+function stopHistoryImages() {
+  if (!historyImages) return;
+  historyImages.observer.disconnect();
+  historyImages.controller.abort();
+  for (const url of historyImages.ready.values()) URL.revokeObjectURL(url);
+  historyImages = null;
+  historyRowsKey = '';
+}
+function historyThumbnails(scope) {
+  if (historyImages) return historyImages;
+  const controller = new AbortController();
+  const catalogs = new Map(), ready = new Map(), requests = new Map(), waiting = new Set();
+  const signal = () => AbortSignal.any([controller.signal,AbortSignal.timeout(12000)]);
+  const online = host => fleetPrinters.some(p => p.host === host && !p.error && p.observedAt && !fleetDelayed(p));
+  async function fetchCatalog(host) {
+    if (catalogLoaded && printOptions?.printer === host) return files;
+    const response = await fetch(jobEndpoint('/files',host), {signal:signal()});
+    if (!response.ok) return [];
+    const catalog = await response.json();
+    return catalog.printOptions?.printer === host ? catalog.files : [];
+  }
+  async function load(host, file, key, saved) {
+    if (saved) {
+      const response = await fetch(endpoint('/history-image/' + encodeURIComponent(saved)), {signal:signal()});
+      if (!response.ok) return;
+      return remember(key,await response.blob());
+    }
+    if (!online(host)) return;
+    if (!catalogs.has(host)) catalogs.set(host,fetchCatalog(host).catch(() => []));
+    const matches = (await catalogs.get(host)).filter(entry => entry.name === file);
+    if (matches.length !== 1 || !online(host) || controller.signal.aborted) return;
+    const response = await fetch(jobEndpoint('/preview/' + encodeURIComponent(matches[0].id), host), {signal:signal()});
+    if (!response.ok) return;
+    return remember(key,await response.blob());
+  }
+  function remember(key,blob) {
+    if (controller.signal.aborted) return;
+    const url = URL.createObjectURL(blob);
+    ready.set(key,url);
+    if (ready.size > 32) {
+      const first = ready.keys().next().value;
+      URL.revokeObjectURL(ready.get(first));
+      ready.delete(first);
+    }
+    return url;
+  }
+  function show(img,url) {
+    if (!url || !img.isConnected || controller.signal.aborted) return;
+    img.onload = () => { img.hidden = false; };
+    img.src = url;
+  }
+  function pump() {
+    while (waiting.size && requests.size < 2 && !controller.signal.aborted) {
+      const frame = waiting.values().next().value;
+      waiting.delete(frame);
+      if (!frame.isConnected || !frame.querySelector('img')?.hidden) continue;
+      const {host,file,saved} = frame.dataset;
+      const key = JSON.stringify([host,file,saved]);
+      const img = frame.querySelector('img');
+      if (ready.has(key)) { show(img,ready.get(key)); continue; }
+      if (!requests.has(key)) {
+        requests.set(key,load(host,file,key,saved).catch(() => null).finally(() => {
+          requests.delete(key);
+          pump();
+        }));
+      }
+      requests.get(key).then(url => show(img,url));
+    }
+  }
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) waiting.add(entry.target);
+      else waiting.delete(entry.target);
+    }
+    pump();
+  }, {root:el('historyTable')});
+  historyImages = {observer,controller,ready,scope};
+  return historyImages;
+}
+function historyThumbnail(host,file,saved) {
+  const frame = document.createElement('span');
+  frame.className = 'history-thumbnail';
+  frame.dataset.host = host;
+  frame.dataset.file = file;
+  if (saved) frame.dataset.saved = saved;
+  frame.setAttribute('aria-hidden','true');
+  const icon = el('jobTile').content.querySelector('.jobs-fallback svg').cloneNode(true);
+  const image = new Image();
+  image.alt = '';
+  image.hidden = true;
+  image.title = saved ? t("Saved preview") : t("Preview from current printer files");
+  frame.append(icon,image);
+  return frame;
+}
+function historyWeight(job) {
+  return Number.isFinite(job.filament) && job.filament > 0 ? weightFormat.format(job.filament) : '—';
+}
+function syncHistoryMeasurements(row,job,modern) {
+  const elapsed = job.elapsed == null ? '—' : duration(job.elapsed);
+  if (row.cells[2].textContent !== elapsed) row.cells[2].textContent = elapsed;
+  if (!modern) return;
+  const weight = historyWeight(job);
+  if (row.cells[3].textContent !== weight) row.cells[3].textContent = weight;
+}
+function downloadData(filename, type, content) {
+  const a = document.createElement('a');
+  a.download = filename;
+  a.href = URL.createObjectURL(new Blob([content],{type}));
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+}
+let visibleHistory = [];
+function csvCell(value) {
+  let text = String(value ?? '');
+  if (/^[\s\u0000-\u001f]*[=+@-]/u.test(text)) text = "'" + text;
+  return '"' + text.replaceAll('"','""') + '"';
+}
+el('historyExport').onclick = () => {
+  const iso = stamp=>Number.isSafeInteger(stamp) && stamp >= 0 && stamp <= 253402300799 ? new Date(stamp*1000).toISOString() : '';
+  const rows = [['Printer','File','Start UTC','End UTC','Duration (s)','Estimated material (g)','Result']];
+  for (const {job,name} of visibleHistory)
+    rows.push([name,job.file,iso(job.started),iso(job.ended),job.elapsed,job.filament,job.result]);
+  downloadData('flashforge-history.csv','text/csv;charset=utf-8','\ufeff'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n'));
+};
+function historyWindow() {
+  const value = el('historyPeriod').value;
+  const from = el('historyFrom'), until = el('historyUntil');
+  from.hidden = until.hidden = value !== 'custom';
+  if (value === 'all') return [-Infinity,Infinity];
+  if (value === 'custom') {
+    const end = new Date(until.value + 'T00:00:00');
+    end.setDate(end.getDate()+1);
+    return [from.value ? +new Date(from.value + 'T00:00:00') : -Infinity, until.value ? +end : Infinity];
+  }
+  const start = new Date();
+  start.setHours(0,0,0,0);
+  start.setDate(start.getDate()+1-Number(value));
+  return [+start,Date.now()+1000];
+}
+function historyDetails(job, host) {
+  const extra = el('infoExtras');
+  if (job.events?.length) {
+    const log = document.createElement('div');
+    log.className = 'event-log';
+    for (const [stamp,kind] of job.events) {
+      const line=document.createElement('div'), clock=document.createElement('time');
+      clock.textContent = new Date(stamp*1000).toLocaleString(uiLocale);
+      line.append(t(kind),clock);
+      log.append(line);
+    }
+    extra.append(log);
+  }
+  for (const [key,label] of [[job.preview,t("Saved preview")],[job.snapshot,t("Photo at completion")]]) {
+    if (!key || !display.previews) continue;
+    const image=new Image();
+    image.alt=label;
+    image.src=endpoint('/history-image/'+encodeURIComponent(key));
+    const caption = document.createElement('span');
+    caption.textContent = label + (key===job.snapshot && job.capturedAt ? ' · '+historyTime.format(job.capturedAt*1000) : '');
+    extra.append(caption,image);
+  }
+  if (job.file && historyPrinterMatches(host,job)) {
+    const link=document.createElement('button');
+    link.textContent=t("Find in printer files");
+    link.onclick=()=>{
+      const url=jobPage({host},{hash:'files-section'});
+      url.searchParams.set('findFile',job.file);
+      location.href=url;
+    };
+    extra.append(link);
+  }
+}
+function historyPrinterMatches(host,job) {
+  return fleetPrinters.some(p=>p.host===host && (!job.device || job.device===p.device));
+}
 function renderHistory() {
   if (!historyData) return;
+  const modern = display.monitorLayout === 'camera';
+  const showPreviews = modern && display.previews && view === 'history' && el('history').open;
+  el('materialColumn').hidden = !modern;
+  if (!showPreviews) stopHistoryImages();
   const picker = el('historyPrinter');
   const printers = historyData.printers;
   const options = JSON.stringify(printers.map(({host,name}) => [host,name]));
@@ -1793,30 +2518,55 @@ function renderHistory() {
     replaceViewAddress();
   }
   picker.value = historyFilter;
-  const scope = selected ? [selected] : printers;
+  const identity = selected && fleetPrinters.find(p=>p.host===selected.host)?.device;
+  const previous = identity ? printers.filter(p=>p!==selected && !fleetPrinters.some(f=>f.host===p.host))
+    .map(p=>({...p,jobs:p.jobs.filter(j=>j.device===identity)})).filter(p=>p.jobs.length) : [];
+  el('includeOlderLabel').hidden = !previous.length;
+  const scope = selected ? [selected,...(el('includeOlder').checked ? previous : [])] : printers;
   const stats = selected ? selected.stats : historyData.stats;
-  el('statJobs').textContent = String(stats.jobs);
-  el('statHours').textContent = stats.seconds ? duration(stats.seconds) : t("0 min");
-  el('statSuccess').textContent = stats.successRate == null ? '—' : stats.successRate + ' %';
   const errors = scope.filter(printer => printer.error)
     .map(printer => printer.name + ' · ' + t(printer.error));
+  el('historyStatus').toggleAttribute('data-error',errors.length > 0);
   el('historyStatus').textContent = errors.length ? errors.join('\n')
     : t(stats.jobs ? "Print history is recorded while OrcaSlicer is open."
       : "No print jobs recorded yet. Print history is recorded while OrcaSlicer is open.");
 
   const query = el('historySearch').value.trim().toLowerCase();
   const failures = el('failedJobs').checked;
+  const unknown = el('unknownJobs').checked;
+  const [start,end] = historyWindow();
   const jobs = scope.flatMap(({host,name,jobs}) => jobs
-    .filter(job => job.file.toLowerCase().includes(query) && (!failures || ['error','cancelled'].includes(job.result)))
+    .filter(job => job.started*1000 >= start && job.started*1000 < end && job.file.toLowerCase().includes(query)
+      && ((!failures && !unknown) || (failures && ['error','cancelled'].includes(job.result)) || (unknown && job.result==='unknown')))
     .map(job => ({job,host,name}))).sort((a,b) => b.job.started - a.job.started);
+  visibleHistory = jobs;
+  el('historyExport').disabled = !jobs.length;
   const completed = jobs.filter(({job}) => job.result === 'complete').length;
+  const known = jobs.filter(({job})=>['complete','error','cancelled'].includes(job.result)).length;
+  const missing = jobs.filter(({job})=>job.result==='unknown').length;
+  const timed = jobs.filter(({job})=>Number.isFinite(job.elapsed));
+  const seconds = timed.reduce((n,{job})=>n+job.elapsed,0);
+  el('statJobs').textContent = String(jobs.length);
+  el('statHours').textContent = timed.length ? duration(seconds) : '—';
+  el('statSuccess').textContent = known ? Math.round(completed*100/known) + ' %' : '—';
+  el('historyScope').textContent = [missing ? t("Unknown Result")+' · '+missing : '',
+    timed.length < jobs.length ? t("Recorded duration")+' · '+timed.length+'/'+jobs.length : ''].filter(Boolean).join('    /    ');
   el('historySummary').textContent = jobs.length
-    ? t("Completed: {done} of {total}", {done:completed, total:jobs.length})
+    ? known ? t("Known outcomes")+' · '+t("Completed: {done} of {total}", {done:completed,total:known}) : ''
     : stats.jobs ? t("No matching jobs.") : '';
   el('historyTable').hidden = !jobs.length;
-  const key = JSON.stringify(jobs.map(({job,host,name}) =>
-    [host,name,job.file,job.started,job.ended,job.elapsed,job.result]));
-  if (historyRowsKey === key) return;
+  const previewScope = showPreviews && JSON.stringify([catalogRevision,fleetPrinters
+    .filter(p=>p.observedAt && !p.error && !fleetDelayed(p)).map(p=>[p.host,p.device])]);
+  if (historyImages && historyImages.scope !== previewScope) stopHistoryImages();
+  const key = JSON.stringify([modern,previewScope,jobs.map(({job,host,name}) =>
+    [host,name,job.run,job.device,job.file,job.started,job.ended,job.result,job.preview,job.snapshot,job.events?.at(-1)?.[1]])]);
+  // A ticking duration must not replace the focused button or reload every preview.
+  if (historyRowsKey === key) {
+    const rows = el('historyRows').rows;
+    jobs.forEach(({job},i) => syncHistoryMeasurements(rows[i],job,modern));
+    return;
+  }
+  historyImages?.observer.disconnect();
   historyRowsKey = key;
   const results = {active:t("In Progress"), complete:t("Completed"), cancelled:t("Canceled"),
                    error:t("Error"), unknown:t("Unknown Result")};
@@ -1824,30 +2574,51 @@ function renderHistory() {
   for (const {job,host,name:printerName} of jobs) {
     const row = document.createElement('tr');
     row.setAttribute('role', 'row');
+    const lost = job.result === 'active' && job.events?.at(-1)?.[1] === 'Connection lost';
+    row.dataset.result = lost ? 'unknown' : job.result;
     const name = job.file || t("Unknown filename");
+    const result = lost ? t("Connection lost") : results[job.result];
     const started = historyTime.format(job.started * 1000);
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'history-filename';
     appendFilename(button, name);
-    button.onclick = () => showInfo(name, [
+    button.onclick = () => {
+      showInfo(name, [
       t("Printer") + ' · ' + printerName + (printerName === host ? '' : ' (' + host + ')'),
       t("Started: {time}", {time:started}),
       t("Ended: {time}", {time:Number.isSafeInteger(job.ended) && job.ended >= 0 && job.ended <= 253402300799 ? historyTime.format(job.ended * 1000) : t("Not recorded")}),
-      t("Print time: {time}", {time:job.elapsed == null ? '—' : duration(job.elapsed)}),
-      t("Result: {result}", {result:results[job.result]}),
+      t("Print time: {time}", {time:row.cells[2].textContent}),
+      modern && row.cells[3].textContent !== '—' ? t("Estimated material: {weight}", {weight:row.cells[3].textContent}) : '',
+      t("Result: {result}", {result}),
       job.result === 'unknown' ? t("The end of this job was not observed.") : ''
-    ].filter(Boolean).join('\n'));
+      ].filter(Boolean).join('\n'));
+      historyDetails(job,host);
+    };
     const label = document.createElement('span');
     label.className = 'history-printer-name';
     label.textContent = printerName;
     label.title = host;
-    row.insertCell().append(button, label);
-    for (const value of [started, job.elapsed == null ? '—' : duration(job.elapsed), results[job.result]])
-      row.insertCell().textContent = value;
+    const fileCell = row.insertCell();
+    if (showPreviews && (job.preview || (job.file && historyPrinterMatches(host,job))))
+      fileCell.append(historyThumbnail(host,job.file,job.preview));
+    fileCell.append(button, label);
+    row.insertCell().textContent = started;
+    row.insertCell();
+    if (modern) row.insertCell();
+    syncHistoryMeasurements(row,job,modern);
+    const outcome = document.createElement('span');
+    outcome.textContent = result;
+    row.insertCell().append(outcome);
     rows.append(row);
   }
   el('historyRows').replaceChildren(rows);
+  if (showPreviews) {
+    const {observer} = historyThumbnails(previewScope);
+    for (const frame of el('historyRows').querySelectorAll('.history-thumbnail')) {
+      if (frame.dataset.file) observer.observe(frame);
+    }
+  }
 }
 
 const cameraImage = el('cameraImage');
@@ -1857,11 +2628,25 @@ const cameraSettings = el('cameraSettings');
 el('cameraOpen').onclick = () => cameraSettings.showModal();
 el('cameraSettingsClose').onclick = () => cameraSettings.close();
 const cameraStorageKey = 'flashforge-device-tab-camera-' + (selectedPrinter ? '/' + selectedPrinter + '/' : location.pathname);
+// Migrate the former shared camera preference once, before a fleet reorder.
+if (separateTab && selectedPrinter && !explicitPrinter) {
+  try {
+    for (const suffix of ['', '-resume']) {
+      const oldKey = 'flashforge-device-tab-camera-/flashforge/' + suffix;
+      const value = localStorage.getItem(oldKey);
+      if (value === null) continue;
+      if (localStorage.getItem(cameraStorageKey + suffix) === null)
+        localStorage.setItem(cameraStorageKey + suffix, value);
+      localStorage.removeItem(oldKey);
+    }
+  } catch {}
+}
 let cameraTimeout;
 let managedCamera = false;
 let cameraSession = null;
 let cameraFrame = null;
 let directCameraSource = '';
+let reportedCameraSource = '';
 let frameUrl = '';
 let resumeCamera = false;
 const resumeKey = cameraStorageKey + '-resume';
@@ -1881,9 +2666,15 @@ function showCameraConnection(connected) {
   if (restoreFocus) (connected ? stop : start).focus();
 }
 
+function updateSnapshotButton() {
+  const reported = !managedCamera && directCameraSource && directCameraSource === reportedCameraSource;
+  el('cameraSnapshot').hidden = cameraImage.hidden || !(cameraFrame || reported);
+}
 function showMonitorCameraFrame(visible) {
   el('camera').hidden = !visible;
   cameraImage.hidden = !visible;
+  updateSnapshotButton();
+  if (!visible) el('snapshotError').textContent = '';
 }
 
 function stopCamera(message = '', suspend = false) {
@@ -2039,21 +2830,157 @@ cameraImage.onerror = () => {
   if (cameraImage.hasAttribute('src')) stopCamera(t("Could not open the MJPEG stream. Check the camera URL."));
 };
 el('cameraStop').onclick = () => stopCamera();
-for (const id of ['printerDetails','manualPanel','readingsPanel','temperaturesPanel','files-section']) {
-  const node = el(id), key='ff-layout:'+(selectedPrinter || location.pathname)+':'+id;
+// Both layouts share the same elements, listeners, camera session and request targets.
+const panelDefaults = {printerDetails:false, manualPanel:true, readingsPanel:true,
+  temperaturesPanel:true, 'files-section':true};
+let mountedLayout = null;
+let printingNow = false;
+let lastJobData = null;
+const manualSection = el('manualPanel');
+const manualTitle = manualSection.querySelector('summary');
+const printingNote = document.createElement('span');
+printingNote.id = 'printingNote';
+printingNote.textContent = t("After printing");
+manualTitle.append(printingNote);
+const classicNativeTitle = nativePage.textContent;
+const monitorMain = document.querySelector('#monitor .monitor-main');
+const sidebar = el('printerTools');
+const nativeHome = nativePage.parentElement;
+const jobTools = el('cameraOpen').parentElement;
+const originalLabels = new Map(['readouts-title','fanReading','speedReading'].map(id => {
+  const parent = id === 'readouts-title' ? el(id) : el(id).querySelector('dt');
+  return [id, parent.lastChild.textContent];
+}));
+function panelKey(id) {
+  const prefix = display.monitorLayout === 'camera' ? 'ff-camera-layout:' : 'ff-layout:';
+  return prefix + (explicitPrinter || location.pathname) + ':' + id;
+}
+function savedPanel(id) {
   try {
-    const saved = localStorage.getItem(key);
-    if (saved !== null) node.open = saved === 'open';
-    if (id === 'manualPanel' && location.hash === '#manualPanel') node.open = true;
+    const value = localStorage.getItem(panelKey(id));
+    if (value !== null) return value === 'open';
   } catch {}
-  node.ontoggle=()=>{ try {localStorage.setItem(key,node.open?'open':'closed');} catch {}
-    if (id==='temperaturesPanel' && node.open) drawChart();
+  return id === 'temperaturesPanel' && display.monitorLayout === 'camera' ? false : panelDefaults[id];
+}
+function syncManualPanel(active) {
+  printingNow = active;
+  const lock = display.monitorLayout === 'camera' && active;
+  if (lock === manualSection.hasAttribute('data-printing')) return;
+  manualSection.toggleAttribute('data-printing', lock);
+  manualTitle.setAttribute('aria-disabled', String(lock));
+  el('manualBody').inert = lock;
+  manualSection.open = !lock && savedPanel('manualPanel');
+}
+manualTitle.addEventListener('click', event => {
+  if (manualSection.hasAttribute('data-printing')) event.preventDefault();
+});
+for (const id of Object.keys(panelDefaults)) {
+  const node = el(id);
+  node.ontoggle = () => {
+    if (id === 'manualPanel' && node.hasAttribute('data-printing')) {
+      node.open = false;
+      return;
+    }
+    try { localStorage.setItem(panelKey(id), node.open ? 'open' : 'closed'); } catch {}
+    if (id === 'temperaturesPanel' && node.open) drawChart();
   };
 }
-el('history').ontoggle = updateHistory;
+function applyMonitorLayout() {
+  const focus = display.monitorLayout === 'camera';
+  if (mountedLayout === display.monitorLayout) return;
+  const panel = el('jobPanel'), job = el('job');
+  if (focus) {
+    // The camera never leaves its frame, even when switching during a live stream.
+    sidebar.prepend(job, el('readingsPanel'), el('temperaturesPanel'), nativePage);
+    monitorMain.append(manualSection, el('materials'));
+    panel.prepend(el('cameraOpen'));
+    panel.append(monitorMain);
+    nativePage.textContent = t("Printer page");
+  } else if (mountedLayout) {
+    panel.after(monitorMain);
+    monitorMain.prepend(el('readingsPanel'), el('temperaturesPanel'));
+    sidebar.prepend(manualSection, el('materials'));
+    nativeHome.append(nativePage);
+    nativePage.textContent = classicNativeTitle;
+    jobTools.prepend(el('cameraOpen'));
+    panel.prepend(job);
+  }
+  panel.classList.toggle('jobs-card', !focus);
+  for (const [id,icon] of [['statJobs','print'],['statHours','history'],['statSuccess','check']]) {
+    const metric = el(id).parentElement;
+    if (focus) metric.dataset.icon = icon;
+    else metric.removeAttribute('data-icon');
+  }
+  for (const [id,label] of originalLabels) {
+    const parent = id === 'readouts-title' ? el(id) : el(id).querySelector('dt');
+    parent.lastChild.textContent = !focus ? label : id === 'readouts-title' ? t("Readings")
+      : id === 'fanReading' ? t("Fan") : t("Speed");
+  }
+  // Programmatic folding while printing must never overwrite the idle choice.
+  syncManualPanel(printingNow);
+  for (const id of Object.keys(panelDefaults)) {
+    if (id === 'manualPanel' && manualSection.hasAttribute('data-printing')) continue;
+    el(id).open = savedPanel(id) || (id === 'manualPanel' && !mountedLayout && location.hash === '#manualPanel');
+  }
+  mountedLayout = display.monitorLayout;
+  if (lastJobData) showRemaining(lastJobData);
+}
+function showRemaining(data) {
+  const seconds = data.remaining;
+  const label = el('remaining');
+  label.title = jobTimeLeft(seconds);
+  if (display.monitorLayout !== 'camera' || seconds == null) {
+    label.textContent = label.title;
+    return;
+  }
+  const value = seconds >= 60 && seconds < 3600 ? shortMinutes.format(Math.ceil(seconds/60)) : duration(seconds);
+  const caption = document.createElement('small');
+  caption.textContent = t("Time left");
+  label.replaceChildren(value, caption);
+}
+function drawReadingTrends() {
+  const now = Date.now(), period = 5 * 60000;
+  const samples = temperatures.filter(row => row.t >= now-period && row.t <= now+1000);
+  for (const [id, field] of [['nozzleTrend',el('singleNozzle').dataset.field || 'nozzle'], ['bedTrend','bed']]) {
+    const canvas = el(id), ctx = canvas.getContext('2d');
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    if (connectionFailure || !display.monitorChart || !samples.length || now-samples.at(-1).t > 30000) continue;
+    const values = samples.map(row=>row[field]).filter(Number.isFinite);
+    if (values.length < 2) continue;
+    const low = Math.min(...values), high = Math.max(...values);
+    const scale = (canvas.height-12)/Math.max(6, high-low);
+    let previous;
+    ctx.beginPath();
+    for (const sample of samples) {
+      if (!Number.isFinite(sample[field])) { previous = undefined; continue; }
+      const x = canvas.width * (1-(now-sample.t)/period);
+      const y = canvas.height/2 - (sample[field]-(low+high)/2)*scale;
+      if (previous == null || sample.t-previous > 30000) ctx.moveTo(x,y);
+      else ctx.lineTo(x,y);
+      previous = sample.t;
+    }
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = getComputedStyle(canvas).color;
+    ctx.stroke();
+  }
+}
+applyMonitorLayout();
+el('displayMonitorLayout').onchange = () => {
+  el('displayTallJobCard').disabled = el('displayMonitorLayout').value === 'camera';
+};
+el('history').ontoggle = () => {
+  if (!el('history').open) stopHistoryImages();
+  else updateHistory();
+};
 new ResizeObserver(drawChart).observe(el('chartPlots'));
+// On a short screen let the entire sidebar scroll into view before pinning it.
+new ResizeObserver(() => {
+  if (mountedLayout === 'camera') sidebar.style.setProperty('--rail-height', sidebar.offsetHeight + 'px');
+}).observe(sidebar);
 systemTheme.addEventListener('change', () => {
-  if (display.theme !== 'system') return;
+  if (!['system','orca'].includes(display.theme)) return;
   applyDisplayStyles();
   drawChart();
 });
@@ -2161,7 +3088,8 @@ function updateJob(data) {
   const finish = data.state === 'PAUSED' ? '' : finishAt(data.remaining, data.observedAt);
   el('finishTime').hidden = !finish;
   el('finishTime').textContent = finish ? t("Finish ≈ {time}", {time:finish}) : '';
-  el('remaining').textContent = jobTimeLeft(data.remaining);
+  lastJobData = data;
+  showRemaining(data);
   el('timeHint').hidden = !data.active || !data.timeHint;
   el('timeHint').textContent = t(data.timeHint);
   el('layers').textContent = jobLayerLabel(data.layer, data.layerTotal);
@@ -2177,6 +3105,7 @@ async function updateStatus() {
   const connection = el('status');
   try {
     const data = await getJson('/status');
+    statusAvailable = true;
     connectionFailure = '';
     lastObservation = data.observedAt;
     if (submittedFile && data.active && data.file === submittedFile) {
@@ -2216,6 +3145,7 @@ async function updateStatus() {
     const multi = tools.length > 1;
     updateReadingsSummary(data, tools, heated);
     el('singleNozzle').hidden = multi && heated.length !== 1;
+    el('singleNozzle').dataset.field = multi && heated.length === 1 ? 't' + (tools.indexOf(heated[0])+1) : 'nozzle';
     if (multi && heated.length === 1) {
       const tool = heated[0];
       el('nozzleLabel').textContent = t("Nozzle T{tool}", {tool:tools.indexOf(tool) + 1});
@@ -2242,6 +3172,7 @@ async function updateStatus() {
       el(key).textContent = data[key] == null ? '' : data[key] + ' %';
     }
     updateJob(data);
+    syncManualPanel(Boolean(data.active || ['PAUSED','PAUSING'].includes(data.state)));
     managedCamera = Boolean(data.managedCamera);
     cameraUrl.hidden = managedCamera;
     cameraUrl.disabled = managedCamera;
@@ -2253,6 +3184,7 @@ async function updateStatus() {
     if (!catalogLoaded) refreshFiles();
   } catch (error) {
     connection.className = 'connection disconnected';
+    statusAvailable = false;
     connectionFailure = error.message;
     connection.textContent = error.status === 409 ? t("Profile changed") : t("Disconnected");
     setReadingsSummary(error.status === 409 ? t("Profile changed") : t("Readings unavailable"));
@@ -2269,6 +3201,10 @@ async function updateStatus() {
     if (error.status === 409) {
       updateJob({});
       files = [];
+      printOptions = null;
+      el('uploadFile').hidden = true;
+      if (uploadFileDialog.open && !fileUploadBusy) uploadFileDialog.close();
+      if (el('printDialog').open) el('printDialog').close();
       jobFile = '';
       catalogLoaded = false;
       for (const promise of imageRequests.values()) promise.then(url => { if (url) URL.revokeObjectURL(url); });
@@ -2298,6 +3234,9 @@ function updatePrinter(data) {
   const door = {open:"Open", close:"Closed"}[sensors.door];
   if (door) parts.push(t("Door / lid: {state}", {state:t(door)}));
   if (sensors.errorCode) parts.push(t("Error: {code}", {code:sensors.errorCode}));
+  el('errorNotice').hidden = !sensors.errorCode || view !== 'monitor';
+  el('errorNotice').textContent = sensors.errorCode ? [t("Error: {code}", {code:sensors.errorCode}),
+    data.errorDescription ? t(data.errorDescription) : t("Check the printer display")].join(' · ') : '';
   set('printerSensors', Object.keys(ends).length ? t("Endstops: {state}", {state:parts.join('  ')}) : parts.join('  '));
 }
 
@@ -2496,17 +3435,26 @@ function saveCameraBlob(blob) {
 }
 
 async function downloadSnapshot() {
+  const button = el('cameraSnapshot');
+  if (button.hidden || button.disabled) return;
+  button.disabled = true;
+  const source = directCameraSource;
+  el('snapshotError').textContent = '';
   try {
     let blob = cameraFrame;
     if (!blob) {
-      if (managedCamera) return;
-      const response = await fetch(endpoint('/snapshot'));
+      if (managedCamera || !source || source !== reportedCameraSource) return;
+      const response = await fetch(endpoint('/snapshot'), {signal:AbortSignal.timeout(12000)});
       if (!response.ok) throw new Error(t("No snapshot"));
       blob = await response.blob();
+      if (source !== directCameraSource || source !== reportedCameraSource || button.hidden) return;
     }
     saveCameraBlob(blob);
   } catch {
-    el('cameraStatus').textContent = t("Could not read a snapshot from the printer.");
+    if (source === directCameraSource && !cameraImage.hidden)
+      el('snapshotError').textContent = t("Could not read a snapshot from the printer.");
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -2608,7 +3556,13 @@ el('sourceFile').onchange = event => {
 };
 el('useSavedSource').onclick = () => readPrintSource();
 
+function catalogMatchesPrinter(host) {
+  const current = fleetPrinters.find(item => item.current)?.host;
+  return Boolean(host && host === current && host === printOptions?.printer &&
+    (!selectedPrinter || selectedPrinter === host));
+}
 function openPrint(file) {
+  if (!catalogMatchesPrinter(printOptions?.printer)) return;
   selectedFile = {...file, printer:printOptions.printer};
   sourceRevision++;
   sourceToken = '';
@@ -2632,6 +3586,10 @@ function openPrint(file) {
 el('printForm').onsubmit = async event => {
   event.preventDefault();
   if (el('confirmPrint').disabled) return;
+  if (!catalogMatchesPrinter(selectedFile?.printer)) {
+    el('printError').textContent = t("Check the selected printer.");
+    return;
+  }
   const selections = [...el('printSlots').querySelectorAll('select')];
   const mapping = ['0','0','0','0'];
   for (const select of selections) mapping[Number(select.dataset.tool)] = select.value || '0';
@@ -2659,10 +3617,11 @@ function selectCatalogFile(file) {
   const print = el('printSelected');
   print.hidden = !printOptions?.family;
   const unsupported = file && printOptions?.family === 'creator' && !file.name.toLowerCase().endsWith('.3mf');
-  print.disabled = !file || !printOptions?.family || el('refresh').disabled || Boolean(unsupported);
+  print.disabled = !file || file.canPrint === false || !printOptions?.family || el('refresh').disabled || Boolean(unsupported);
   const selection = el('fileSelection');
   selection.hidden = !printOptions?.family;
-  selection.textContent = unsupported ? t("Creator repeat printing requires a .3mf.")
+  selection.textContent = file?.canPrint === false ? t("The file is unavailable or cannot be identified on this printer.")
+    : unsupported ? t("Creator repeat printing requires a .3mf.")
     : file ? t("Selected · {file}", {file:file.name}) : t("Select a file to print.");
   for (const card of el('files').querySelectorAll('button[data-file-id]'))
     card.setAttribute('aria-pressed', String(card.dataset.fileId === file?.id));
@@ -2755,6 +3714,9 @@ async function refreshFiles() {
   el('filesSummary').textContent = t("Loading…");
   try {
     const catalog = await getJson('/files');
+    if (selectedPrinter && selectedPrinter !== catalog.printOptions?.printer) {
+      throw Error(t("Check the selected printer."));
+    }
     files = catalog.files;
     printOptions = catalog.printOptions;
     catalogRevision = catalog.revision;
@@ -2786,6 +3748,8 @@ const uploadFileProgress = el('uploadFileProgress');
 const uploadFileMessage = el('uploadFileMessage');
 
 el('uploadFile').onclick = () => {
+  if (!catalogMatchesPrinter(printOptions?.printer)) return;
+  uploadFileDialog.dataset.printer = printOptions.printer;
   uploadFileInput.value = '';
   uploadFileName.value = '';
   uploadFileMessage.textContent = t("The file will be saved on the printer without starting a print.");
@@ -2809,6 +3773,11 @@ el('uploadFileForm').onsubmit = async event => {
   const file = uploadFileInput.files[0];
   const name = uploadFileName.value.trim();
   if (!file || !name || !printOptions?.upload) return;
+  const destination = uploadFileDialog.dataset.printer;
+  if (!catalogMatchesPrinter(destination)) {
+    uploadFileMessage.textContent = t("Check the selected printer.");
+    return;
+  }
   if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,119}$/.test(name) || !/\.(?:gcode|3mf)$/i.test(name)) {
     uploadFileMessage.textContent = t("Use A–Z, digits, spaces, dots, underscores or hyphens and a .gcode or .3mf extension.");
     return;
@@ -2818,7 +3787,7 @@ el('uploadFileForm').onsubmit = async event => {
     return;
   }
   const url = endpoint('/upload-file');
-  url.searchParams.set('printer', printOptions.printer);
+  url.searchParams.set('printer', destination);
   url.searchParams.set('name', name);
   fileUploadBusy = true;
   const controls = [uploadFileInput, uploadFileName, el('closeUploadFile'), el('confirmUploadFile')];
@@ -2906,6 +3875,10 @@ function formatPrinters(printers) {
 
 const fleetToggle = el('fleetToggle');
 let fleetPrinters = [];
+let nextFleetExpiry = Infinity;
+let telemetryFailure = '';
+let statusAvailable = false;
+let setupRequired = null;
 const fleetSearch = el('fleetSearch');
 const fleetFilters = [...document.querySelectorAll('[data-fleet-filter]')];
 let fleetFilter = 'all';
@@ -2920,7 +3893,11 @@ function waitingForPartRemoval(item) {
     && Boolean(item.bedClearToken && confirmedBeds.get(item.host) !== item.bedClearToken);
 }
 
+function fleetDelayed(item) {
+  return readingAge(item.observedAt) > maxReadingAge;
+}
 function fleetGroup(item) {
+  if (fleetDelayed(item)) return 'attention';
   if (waitingForPartRemoval(item) || item.error || ['PAUSED', 'PAUSING', 'ERROR', 'ATTENTION'].includes(item.state)) return 'attention';
   if (item.printing) return 'active';
   if (item.observedAt && !['BUSY', 'CALIBRATING', 'CANCELING', 'CANCELLING'].includes(item.state)) return 'idle';
@@ -2982,7 +3959,6 @@ function jobEndpoint(path, host) {
 
 function jobPage(item, {reprint, hash = 'monitor'} = {}) {
   const url = printerPage(item.host);
-  if (separateTab && item.host === fleetPrinters[0]?.host) url.searchParams.delete('printer');
   url.searchParams.delete('reprint');
   if (reprint) url.searchParams.set('reprint', reprint);
   url.hash = hash;
@@ -2998,8 +3974,26 @@ function showFleetFiles() {
 
 function openReprintFromUrl() {
   const url = new URL(location.href);
+  if (url.searchParams.has('findFile')) {
+    const current=fleetPrinters.find(p=>p.current);
+    if (!current || !catalogMatchesPrinter(current.host)) return;
+    const find = url.searchParams.get('findFile');
+    url.searchParams.delete('findFile');
+    url.searchParams.delete('reprint');
+    window.history.replaceState(null,'',url);
+    el('search').value = find;
+    page = 0;
+    renderFiles();
+    showFleetFiles();
+    const matches=files.filter(f=>f.name===find);
+    el('filePrintStatus').hidden=false;
+    el('filePrintStatus').textContent=matches.length===1 ? t("Check the file before printing. Names can be reused.")
+      : t("The file is unavailable or cannot be identified on this printer.");
+    return;
+  }
   const name = url.searchParams.get('reprint');
-  if (!name) return;
+  // The catalog and the current printer arrive independently after navigation.
+  if (!name || !fleetPrinters.some(item => item.current)) return;
   url.searchParams.delete('reprint');
   window.history.replaceState(null, '', url);
   openReprint(name);
@@ -3007,7 +4001,7 @@ function openReprintFromUrl() {
 
 function openReprint(name) {
   const matches = files.filter(file => file.name === name);
-  if (matches.length !== 1 || !printOptions?.family) {
+  if (matches.length !== 1 || matches[0].canPrint === false || !printOptions?.family) {
     showInfo(t("Print again"), t("The file is unavailable or cannot be identified on this printer."));
   } else if (printOptions.family === 'creator' && !name.toLowerCase().endsWith('.3mf')) {
     showInfo(t("Print again"), t("Creator repeat printing requires a .3mf."));
@@ -3024,8 +4018,7 @@ function jobCameraSource(item) {
   if (item.managedCamera) return 'managed';
   try {
     const configKey = item.current ? cameraStorageKey : 'flashforge-device-tab-camera-/' + item.host + '/';
-    const configured = localStorage.getItem(configKey) ||
-      (separateTab && item.host === fleetPrinters[0]?.host && localStorage.getItem('flashforge-device-tab-camera-/flashforge/'));
+    const configured = localStorage.getItem(configKey);
     const url = new URL(configured || item.cameraUrl);
     if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
   } catch {}
@@ -3186,7 +4179,7 @@ async function loadJobTilePreview(tile, item) {
 }
 
 async function runJobTileAction(tile, action) {
-  if (tile.pending || !tile.active || !tile.item.jobControls || tile.item.error || !tile.job) return;
+  if (tile.pending || !tile.active || !tile.item.jobControls || tile.item.error || fleetDelayed(tile.item) || !tile.job) return;
   const buttons = tile.node.querySelectorAll('[data-print-action],[data-print-cancel]');
   const result = tile.node.querySelector('[data-job-result]');
   tile.pending = true;
@@ -3209,7 +4202,7 @@ async function runJobTileAction(tile, action) {
 
 async function confirmBedClear(tile) {
   const item = tile.item;
-  if (tile.confirmingBed || !waitingForPartRemoval(item)) return;
+  if (tile.confirmingBed || fleetDelayed(item) || !waitingForPartRemoval(item)) return;
   const button = tile.node.querySelector('[data-clear-bed]');
   const status = tile.node.querySelector('[data-job-result]');
   tile.confirmingBed = true;
@@ -3306,10 +4299,36 @@ function updateJobTile(tile, item) {
   set('h3', item.name || item.host);
   node.dataset.group = fleetGroup(item);
   const waiting = waitingForPartRemoval(item);
-  const ready = !item.error && isReadyForReprint(item.state, item.printing);
-  showCompletionHint(node, item.complete && !item.error && !item.printing, ready);
+  const delayed = fleetDelayed(item);
+  const unavailable = item.error ? t("Disconnected") : delayed ? t("Readings delayed") : '';
+  const modern = display.monitorLayout === 'camera';
+  const readings = node.querySelector('.fleet-readings');
+  const heated = item.tools?.filter(tool => tool.target > 0) || [];
+  const nozzle = item.tools?.length > 1 ? (heated.length === 1 ? heated[0] : null)
+    : {actual:item.nozzle,target:item.nozzleTarget};
+  const channels = [
+    ['[data-nozzle]',heated.length === 1 && item.tools.length > 1
+      ? t("Nozzle T{tool}",{tool:item.tools.indexOf(heated[0])+1}) : t("Nozzle"),nozzle?.actual,nozzle?.target],
+    ['[data-bed]',t("Bed"),item.bed,item.bedTarget],
+    ['[data-speed]',t("Speed"),item.printing ? item.speed : null,null]
+  ];
+  readings.hidden = !modern || !!unavailable || !channels.some(([, ,value])=>Number.isFinite(value));
+  if (!readings.hidden) {
+    for (const [selector,label,value,target] of channels) {
+      const field = readings.querySelector(selector);
+      field.hidden = !Number.isFinite(value);
+      if (field.hidden) continue;
+      const units = selector === '[data-speed]' ? ' %' : ' °C';
+      set(selector,plain(value) + units);
+      const description = label + ' · ' + plain(value) + (Number.isFinite(target) ? ' / ' + plain(target) : '') + units;
+      field.title = description;
+      field.setAttribute('aria-label',description);
+    }
+  }
+  const ready = !unavailable && isReadyForReprint(item.state, item.printing);
+  showCompletionHint(node, item.complete && !unavailable && !item.printing, ready);
   node.dataset.ready = String(ready && !waiting);
-  node.querySelector('[data-clear-bed]').hidden = !waiting;
+  node.querySelector('[data-clear-bed]').hidden = !waiting || delayed;
   node.querySelector('[data-monitor]').href = jobPage(item);
   startJobCamera(tile, item);
   if (!tile.source) tile.retry.hidden = true;
@@ -3319,7 +4338,7 @@ function updateJobTile(tile, item) {
   if (!tile.active) {
     const warning = item.error || ['ERROR','ATTENTION'].includes(item.state);
     const waitingLabel = waiting ? t("Waiting for part removal") : '';
-    set('.jobs-state', item.error ? t("Disconnected") : (!warning && waitingLabel) || stateLabel(item.status)
+    set('.jobs-state', unavailable || (!warning && waitingLabel) || stateLabel(item.status)
       || (item.observedAt ? t("Connected") : t("Connecting…")));
     set('.jobs-file', waiting ? (warning ? waitingLabel : '')
       : item.error ? t("Job status unavailable") : item.observedAt ? t("No active print job") : t("Waiting for job status"));
@@ -3335,9 +4354,9 @@ function updateJobTile(tile, item) {
     return;
   }
   for (const selector of ['[data-files]', '[data-repeat]']) node.querySelector(selector).hidden = true;
-  set('.jobs-state', item.error ? t("Disconnected") : stateLabel(item.status) || t("Printing"));
+  set('.jobs-state', unavailable || stateLabel(item.status) || t("Printing"));
   set('.jobs-file', item.file || t("Active print"));
-  const canControl = Boolean(item.jobControls && !item.error && tile.job && item.state !== 'PAUSING');
+  const canControl = Boolean(item.jobControls && !unavailable && tile.job && item.state !== 'PAUSING');
   node.querySelector('[data-print-action]').hidden = !canControl;
   node.querySelector('[data-print-action]').dataset.icon = item.state === 'PAUSED' ? 'play' : 'pause';
   node.querySelector('[data-print-cancel]').hidden = !canControl;
@@ -3348,9 +4367,12 @@ function updateJobTile(tile, item) {
   }
   tile.controlState = item.state;
   set('[data-layer]', jobLayerLabel(item.layer, item.layerTotal));
-  const timed = !item.error && !['PAUSED', 'PAUSING'].includes(item.state);
+  const timed = !unavailable && !['PAUSED', 'PAUSING'].includes(item.state);
   const finish = timed ? finishAt(item.remaining, item.observedAt) : '';
-  set('[data-eta]', timed ? jobTimeLeft(item.remaining) : '');
+  const eta = timed ? jobTimeLeft(item.remaining) : '';
+  set('[data-eta]', modern && eta && item.remaining >= 60 && item.remaining < 3600
+    ? t("{time} left",{time:shortMinutes.format(Math.ceil(item.remaining/60))}) : eta);
+  node.querySelector('[data-eta]').title = eta;
   const temp = (value, target) => value == null ? '' : plain(value) + (target == null ? '' : ' / ' + plain(target)) + ' °C';
   const tools = item.tools?.length > 1 ? item.tools.map((tool,i) => ['T' + (i + 1),temp(tool.actual,tool.target)]) : [];
   const metrics = [...(tools.length ? tools : [[t("Nozzle"),temp(item.nozzle,item.nozzleTarget)]]),
@@ -3376,6 +4398,11 @@ function updateJobTile(tile, item) {
 }
 
 function renderJobs() {
+  nextFleetExpiry = Infinity;
+  for (const item of fleetPrinters) {
+    if (item.observedAt != null && !fleetDelayed(item))
+      nextFleetExpiry = Math.min(nextFleetExpiry, (item.observedAt + maxReadingAge + 1) * 1000);
+  }
   const list = el('jobsList');
   const query = fleetSearch.value.trim().toLowerCase();
   const matches = fleetPrinters.filter(item => matchesFleetSearch(item, query));
@@ -3429,15 +4456,23 @@ function currentPrinterName() {
 
 function applyView() {
   const hasPrinters = fleetPrinters.length > 0;
-  const showFleet = hasPrinters && view === 'fleet';
-  const showMonitor = hasPrinters && view === 'monitor';
+  const changed = telemetryFailure === 'profile';
+  const showFleet = !changed && hasPrinters && view === 'fleet';
+  const showMonitor = !changed && (hasPrinters || statusAvailable) && view === 'monitor';
   const showHistory = view === 'history';
   updateJobLink();
   const current = fleetPrinters.find(item => item.current);
   el('status').hidden = !showMonitor;
+  if (!showMonitor || !statusAvailable) el('errorNotice').hidden = true;
   el('monitorHistory').hidden = !showMonitor || !current;
   el('jobs').hidden = !showFleet;
-  el('setup').hidden = !setupTab && (hasPrinters || showHistory);
+  const showSetup = setupTab || (setupRequired && !hasPrinters && !statusAvailable && !showHistory);
+  el('setup').hidden = !showSetup;
+  el('recovery').hidden = !telemetryFailure || showSetup || showHistory;
+  el('recoveryStatus').textContent = changed ? t("Profile changed")
+    : showMonitor && statusAvailable ? t("Trend unavailable") : t("Readings unavailable");
+  el('returnToProfile').hidden = !changed || !selectedPrinter;
+  el('returnToProfile').href = location.pathname;
   el('history').hidden = !showHistory;
   if (showHistory) el('history').open = true;
   for (const id of ['monitor','printerTools','files-section']) el(id).hidden = !showMonitor;
@@ -3457,6 +4492,8 @@ function applyView() {
     picker.dataset.options = options;
   }
   picker.hidden = !showMonitor || fleetPrinters.length < 2;
+  el('singlePrinterName').textContent = showMonitor && fleetPrinters.length === 1 && current
+    ? current.name || current.host : '';
 }
 function replaceViewAddress() {
   const url = new URL(location.href);
@@ -3466,6 +4503,7 @@ function replaceViewAddress() {
   if (url.href !== location.href) window.history.replaceState(null, '', url);
 }
 function switchTab(next) {
+  if (next !== 'history') stopHistoryImages();
   view = next;
   replaceViewAddress();
   try {localStorage.setItem('ff-fleet',next === 'fleet' ? '1':'0');} catch {}
@@ -3476,8 +4514,10 @@ function switchTab(next) {
   }
 }
 el('devicePicker').onchange = event => {location.href = printerPage(event.target.value);};
+el('retryReadings').onclick = () => location.reload();
 el('monitorTab').onclick = () => switchTab('monitor');
 el('historyTab').onclick = () => {
+  el('includeOlder').checked = false;
   historyFilter = '';
   switchTab('history');
 };
@@ -3485,6 +4525,7 @@ el('monitorHistory').onclick = () => {
   historyFilter = fleetPrinters.find(printer => printer.current)?.host || '';
   el('historySearch').value = '';
   el('failedJobs').checked = false;
+  el('unknownJobs').checked = el('includeOlder').checked = false;
   switchTab('history');
   el('historyPrinter').focus();
 };
@@ -3711,8 +4752,10 @@ async function startSetup(manual = false) {
   try {
     const data = await getJson('/settings');
     readPlacement(data);
+    setupRequired = !data.printers.length;
+    el('openSetup').hidden = !setupRequired;
+    applyView();
     if (data.printers.length) {
-      el('openSetup').hidden = true;
       if (setupTab && placementState.active === 'device' && placementState.saved === 'device') {
         el('setupOutcome').hidden = false;
         el('setupOutcome').textContent = t("Select a printer profile that uses the FlashForge host.");
@@ -3721,7 +4764,7 @@ async function startSetup(manual = false) {
     }
     if (manual || new URL(location.href).searchParams.has('wizard') || !localStorage.getItem(setupSeenKey)) openSetup(data);
   } catch (error) {
-    if (manual) {
+    if (manual || setupTab) {
       el('setupOutcome').hidden = false;
       el('setupOutcome').textContent = error.message || t("Could not read the settings.");
     }
@@ -3785,12 +4828,20 @@ el('setupForm').onsubmit = async event => {
 };
 
 let bulkActive=false;
+function resetPrinterEditor() {
+  bulkActive = false;
+  el('bulk').open = false;
+  el('printersText').value = '';
+  el('printerFields').replaceChildren();
+  for (const id of ['printerFields','addPrinter','findPrinters','discoveredPrinters']) el(id).hidden = false;
+  printerSettingsSnapshot = null;
+}
 el('bulk').ontoggle=()=>{
   const open=el('bulk').open;
   if (open === bulkActive) return;
   if(open) el('printersText').value=formatPrinters(fieldPrinters());
   else {
-    try { setRows(parsePrinters(el('printersText').value)); }
+    try { setRows(parsePrinters(el('printersText').value)); el('printersText').value = ''; }
     catch (error) {
       el('settingsStatus').textContent = error.message;
       el('bulk').open = true;
@@ -3804,6 +4855,21 @@ el('bulk').ontoggle=()=>{
   for(const field of el('printerFields').querySelectorAll('input')) field.disabled=open;
 };
 const settingsTabs = [...el('settingsSections').querySelectorAll('button')];
+let mediaSnapshot = null;
+el('exportSettings').onclick = async () => {
+  // Whitelist preference values only. Never serialize connection rows, names,
+  // addresses, user-provided stream URLs or raw browser storage.
+  try {
+    const {notifications,savedPlacement} = await getJson('/settings');
+    const alerts = {};
+    for (const key of ['finished','cancelled','error','offline','firstLayer','paused','attention','archive','capture'])
+      if (typeof notifications?.[key] === 'boolean') alerts[key] = notifications[key];
+    const preferences = {version:1,display:readDisplaySettings(),alerts,
+      placement:savedPlacement==='flashforge'?'flashforge':'device',
+      cameras:fleetCameras ? fleetCameraScope : 'off'};
+    downloadData('flashforge-preferences.json','application/json',JSON.stringify(preferences,null,2));
+  } catch {el('settingsSaveStatus').textContent=t("Could not read the settings.");}
+};
 let printerSettingsSnapshot = null;
 let savingSettings = false;
 function updateSettingsSave() {
@@ -3823,7 +4889,7 @@ for (const button of settingsTabs) {
 }
 el('settingsButton').onclick = async () => {
   const revision = ++settingsRevision;
-  printerSettingsSnapshot = null;
+  resetPrinterEditor();
   el('settingsStatus').textContent = '';
   el('settingsSaveStatus').textContent = '';
   el('findPrinters').disabled = true;
@@ -3832,8 +4898,8 @@ el('settingsButton').onclick = async () => {
   el('displayPlacement').value = placementState.saved;
   placementHint(el('displayPlacement'), el('displayPlacementHint'));
   el('discoveredPrinters').replaceChildren();
-  el('printerFields').replaceChildren();
-  el('printersText').value = '';
+  el('displayMonitorLayout').value = display.monitorLayout;
+  el('displayMonitorLayout').onchange();
   el('displayTheme').value = display.theme;
   el('displayDensity').value = display.density;
   el('displayCardSize').value = display.cardSize;
@@ -3849,6 +4915,9 @@ el('settingsButton').onclick = async () => {
   el('displayFleetDetails').checked = display.fleetDetails;
   el('displayFleetWaitForRemoval').checked = display.fleetWaitForRemoval;
   el('displayHistoryTotals').checked = display.historyTotals;
+  mediaSnapshot = null;
+  el('archivePreviews').disabled = el('captureFinish').disabled = true;
+  el('archivePreviews').checked = el('captureFinish').checked = false;
   showSettingsSection(fleetPrinters.length ? 'settingsAppearance' : 'settingsPrinters');
   settingsDialog.showModal();
   try {
@@ -3856,10 +4925,16 @@ el('settingsButton').onclick = async () => {
     if (!settingsDialog.open || revision !== settingsRevision) return;
     readPlacement(data);
     el('displayPlacement').value = placementState.saved;
+    if (data.notifications) {
+      mediaSnapshot = {archive:data.notifications.archive !== false,capture:!!data.notifications.capture};
+      el('archivePreviews').checked = mediaSnapshot.archive;
+      el('captureFinish').checked = mediaSnapshot.capture;
+      el('archivePreviews').disabled = el('captureFinish').disabled = false;
+    }
     el('displayPlacement').disabled = !data.savedPlacement;
     placementHint(el('displayPlacement'), el('displayPlacementHint'));
     printerSettingsSnapshot = formatPrinters(data.printers);
-    el('printersText').value = printerSettingsSnapshot;
+    if (el('bulk').open) el('printersText').value = printerSettingsSnapshot;
     setRows(data.printers.length ? data.printers : [{}]);
     if (el('bulk').open) for (const field of el('printerFields').querySelectorAll('input')) field.disabled = true;
     el('findPrinters').disabled = false;
@@ -3871,6 +4946,9 @@ el('settingsButton').onclick = async () => {
   }
 };
 el('settingsCancel').onclick = () => settingsDialog.close();
+settingsDialog.addEventListener('close', () => {
+  if (!settingsDialog.open) resetPrinterEditor();
+});
 settingsDialog.addEventListener('cancel', event => {
   if (savingSettings) event.preventDefault();
 });
@@ -3907,6 +4985,7 @@ el('settingsForm').onsubmit = async event => {
       }
     }
     const next = {
+      monitorLayout:el('displayMonitorLayout').value,
       theme:el('displayTheme').value, density:el('displayDensity').value,
       cardSize:el('displayCardSize').value, rows:Number(el('displayRows').value),
       previews:el('displayPreviews').checked,
@@ -3924,10 +5003,17 @@ el('settingsForm').onsubmit = async event => {
       localStorage.setItem(displayKey, JSON.stringify(next));
       display = next;
       applyDisplayStyles();
+      applyMonitorLayout();
       renderFiles();
       chartRange.value = String(display.chartRange);
       redrawTemperatureChart();
       if (view === 'fleet') renderJobs();
+      if (view === 'history') renderHistory();
+    }
+    const media = {archive:el('archivePreviews').checked,capture:el('captureFinish').checked};
+    if (mediaSnapshot && (media.archive !== mediaSnapshot.archive || media.capture !== mediaSnapshot.capture)) {
+      await postLocal('notifications',endpoint('/notifications'),media);
+      mediaSnapshot = media;
     }
     setFleetCameraMode(el('displayFleetCameras').value);
     settingsDialog.close();
@@ -3936,10 +5022,14 @@ el('settingsForm').onsubmit = async event => {
       if (data.setupHost && !new URL(location.href).searchParams.has('wizard')) {
         location.replace('/' + encodeURIComponent(data.setupHost) + '/');
       } else await startSetup(false);
-    } else if (!separateTab && data.moved && !printers.some(p => location.pathname === '/' + p.host + '/')) {
-      location.assign('/' + encodeURIComponent(data.endpoint) + '/');
+    } else if (separateTab && !explicitPrinter && data.moved) {
+      // Discard all outstanding requests, previews and dialog state together.
+      document.body.inert = true;
+      location.reload();
+    } else if (!separateTab && !explicitPrinter && !printers.some(p => location.pathname === '/' + p.host + '/')) {
+      location.replace(printerPage(data.endpoint));
     } else if (selectedPrinter && !printers.some(p => p.host === selectedPrinter)) {
-      location.assign(location.pathname);
+      location.replace(printerPage(data.endpoint));
     } else await updateStatus();
   } catch (error) {
     status.textContent = error.message || t("Could not save the settings.");
@@ -4129,6 +5219,28 @@ LIST_ENTRY = b"::\xa3\xa3"
 IMAGE_FRAME = b"**\xa2\xa2"
 
 
+def receive_block(sock, size, timeout):
+    request = getattr(_printer_request, "current", None)
+    if request is None or sock not in request[0].read_sockets:
+        sock.settimeout(timeout)
+        return sock.recv(size)
+    server, generation = request
+    deadline = time.monotonic() + timeout
+    while True:
+        if server.stopping.is_set() or generation != server.upload_generation:
+            raise UploadInProgress
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("The printer did not finish sending data")
+        # On Windows, shutdown() alone may not wake a timed recv waiting
+        # in select(). Preserve the original deadline while checking for abort.
+        sock.settimeout(min(remaining, 0.2))
+        try:
+            return sock.recv(size)
+        except TimeoutError:
+            continue
+
+
 def command_reply(sock, request, deadline=None):
     if deadline is None:
         deadline = time.monotonic() + 2
@@ -4142,8 +5254,7 @@ def command_reply(sock, request, deadline=None):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("The printer did not finish sending data")
-        sock.settimeout(remaining)
-        block = sock.recv(4096)
+        block = receive_block(sock, 4096, remaining)
         if not block:
             break
         data.extend(block)
@@ -4176,9 +5287,8 @@ def payloads(sock, data, limit, idle=READ_IDLE, total=READ_TOTAL):
         remaining_total = total - (time.monotonic() - started)
         if remaining_total <= 0:
             raise TimeoutError("The printer did not finish sending data")
-        sock.settimeout(min(idle, remaining_total))
         try:
-            block = sock.recv(8192)
+            block = receive_block(sock, 8192, min(idle, remaining_total))
         except TimeoutError:
             raise TimeoutError("The printer stopped sending data") from None
         if not block:
@@ -4210,8 +5320,37 @@ def decode_file_list(data):
     return files
 
 
-def read_files(host):
+_printer_request = threading.local()
+
+
+@contextmanager
+def monitoring_socket(host):
+    """Make read-only TCP connections interruptible without touching control sessions."""
+    request = getattr(_printer_request, "current", None)
+    if request is None:
+        with socket.create_connection((host, PORT), timeout=2) as sock:
+            yield sock
+        return
+    server, generation = request
     with socket.create_connection((host, PORT), timeout=2) as sock:
+        with server.upload_gate:
+            if server.stopping.is_set() or generation != server.upload_generation:
+                raise UploadInProgress
+            server.read_sockets.add(sock)
+        try:
+            yield sock
+        finally:
+            with server.upload_gate:
+                server.read_sockets.discard(sock)
+                # Do not let an interrupted TCP read trigger HTTP fallback or
+                # record a spurious loss of connection in the print history.
+                interrupted = server.stopping.is_set() or generation != server.upload_generation
+            if interrupted:
+                raise UploadInProgress
+
+
+def read_files(host):
+    with monitoring_socket(host) as sock:
         _, data = command_reply(sock, b"M661")
         for payload in payloads(sock, data, 1024 * 1024):
             files = decode_file_list(payload)
@@ -4221,7 +5360,7 @@ def read_files(host):
 
 
 def read_preview(host, path):
-    with socket.create_connection((host, PORT), timeout=2) as sock:
+    with monitoring_socket(host) as sock:
         _, data = command_reply(sock, b"M662 " + path)
         try:
             for payload in payloads(sock, data, MAX_PREVIEW + 8):
@@ -4265,7 +5404,8 @@ def history_stats(jobs, now):
         elapsed = job.get("elapsed")
         if not isinstance(elapsed, int) or elapsed < 0:
             continue
-        seconds += elapsed if job.get("result") != "active" else max(0, now - job.get("started", now))
+        # A saved active row can outlive its connection or the OrcaSlicer session.
+        seconds += elapsed
     complete = sum(1 for job in finished if job.get("result") == "complete")
     return {
         "jobs": len(jobs),
@@ -4372,10 +5512,15 @@ def control_job(host, serial, check_code, action):
 
 def read_snapshot(camera_url, limit=2_000_000):
     """One JPEG frame from the printer's MJPEG stream."""
-    parts = urlsplit(camera_url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    try:
+        parts = urlsplit(camera_url)
+        if parts.scheme not in ("http", "https") or not parts.hostname or limit <= 0:
+            return None
+        client = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+        connection = client(parts.hostname, parts.port, timeout=3)
+    except ValueError:
         return None
-    connection = http.client.HTTPConnection(parts.hostname, parts.port or 80, timeout=3)
+    deadline = time.monotonic() + 3
     try:
         path = parts.path or "/"
         if parts.query:
@@ -4384,19 +5529,32 @@ def read_snapshot(camera_url, limit=2_000_000):
         response = connection.getresponse()
         if response.status != 200:
             return None
-        buffer = b""
-        while len(buffer) < limit:
-            block = response.read(8192)
+        buffer = bytearray()
+        remaining = limit
+        started = False
+        while remaining:
+            timeout = deadline - time.monotonic()
+            if timeout <= 0:
+                break
+            if connection.sock is not None:
+                connection.sock.settimeout(timeout)
+            block = response.read1(min(8192, remaining))
             if not block:
                 break
-            buffer += block
-            start = buffer.find(b"\xff\xd8")
-            if start < 0:
-                buffer = buffer[-2:]
-                continue
-            end = buffer.find(b"\xff\xd9", start + 2)
-            if end > 0:
-                return buffer[start:end + 2]
+            remaining -= len(block)
+            offset = max(0, len(buffer) - 1)
+            buffer.extend(block)
+            if not started:
+                start = buffer.find(b"\xff\xd8", offset)
+                if start < 0:
+                    buffer = buffer[-1:]
+                    continue
+                del buffer[:start]
+                started = True
+                offset = 2
+            end = buffer.find(b"\xff\xd9", offset)
+            if end >= 0:
+                return bytes(buffer[:end + 2])
     except (OSError, ValueError, http.client.HTTPException):
         return None
     finally:
@@ -4497,6 +5655,66 @@ def manual_family(model):
     return None
 
 
+def error_description(model, raw):
+    # Model-specific references in README. Unknown codes stay visible as sent.
+    code = str(raw).strip().upper()
+    if not re.fullmatch(r"E?[0-9]{1,4}", code):
+        return ""
+    number = int(code.removeprefix("E"))
+    family = manual_family(model)
+    if family == "5m":
+        return {1: "Travel limit", 5: "Controller link", 6: "Nozzle sensor",
+                7: "Nozzle heating", 8: "Nozzle heating", 9: "Bed heating", 11: "Controller error",
+                12: "Home X", 13: "Home Y", 14: "Home Z", 19: "USB read error"}.get(number, "")
+    if family == "creator":
+        return {2: "Controller link", 5: "Printer not ready", 14: "Home Z",
+                21: "Camera unavailable", 51: "T1 pickup", 52: "T2 pickup", 53: "T3 pickup", 54: "T4 pickup",
+                168: "Build plate missing", 169: "Printer model mismatch",
+                170: "Controller link", 171: "Controller link"}.get(number, "")
+    return ""
+
+
+def capability_report(status, entry, monitor):
+    info = status.get("info") or {}
+    model = info.get("model", "")
+    family = manual_family(model)
+    label = {"creator": "Creator 5", "5m": "Adventurer 5M", "ad5x": "AD5X",
+             "3": "Adventurer 3", "4": "Adventurer 4"}.get(family, "")
+    if label and "pro" in model.lower():
+        label += " Pro"
+    def version(value):
+        match = re.fullmatch(r"(?:[a-zA-Z0-9]+-)?[vV]?(\d{1,4}(?:\.\d{1,4}){1,3})(?:-\d+(?:\.\d+)*)?", str(value))
+        return match[1] if match else ""
+    try:
+        app = orca.host.app_info()
+        orca_version = version(app.get("version") or app.get("app_version"))
+    except (AttributeError, RuntimeError, TypeError):
+        orca_version = ""
+    authenticated = bool(status.get("jobControls"))
+    missing = "CheckCode" if not entry.get("code") else "Not reported"
+    legacy = family in {"3", "4"}
+    checked = getattr(monitor, "catalog_seen", None)
+    capabilities = {
+        "Printer files": "available" if checked and checked == history_identity(status) else "Not tested",
+        "Time left": "available" if status.get("remaining") is not None else
+                     "Not reported" if authenticated or legacy else missing,
+        "Camera": "reported; stream not tested" if status.get("cameraUrl") else "Not reported",
+        "Chamber light": "available" if type(status.get("light")) is bool else
+                         "Not supported" if legacy or family == "5m" and "Pro" not in label else
+                         "Not reported" if authenticated else missing,
+        "Job controls": "available" if authenticated else "Not supported" if legacy else missing,
+    }
+    return {"model": label, "firmware": version(info.get("firmware")), "orca": orca_version,
+            "capabilities": capabilities}
+
+
+def printer_error_code(detail):
+    code = detail.get("errorCode")
+    if isinstance(code, str):
+        code = code.strip()
+    return "" if code in (None, "", 0, "0") else code
+
+
 def manual_controls(detail, state, tcp_model="", nozzle=None, *, tcp_idle_after_cancel=False):
     tcp = manual_family(tcp_model)
     pid = detail.get("pid")
@@ -4507,16 +5725,16 @@ def manual_controls(detail, state, tcp_model="", nozzle=None, *, tcp_idle_after_
         return None
     if not legacy and not detail:
         return None
-    error = detail.get("errorCode")
+    error = printer_error_code(detail)
     idle = tcp_idle_after_cancel or (
         state in {"READY", "IDLE"} and (legacy or str(detail.get("status", "")).strip().upper() in {"READY", "IDLE"})
     )
     tcp_motion = tcp == family and (legacy or family == "5m")
-    ad5x_manual = family == "ad5x"
-    if ad5x_manual:
-        firmware = re.search(r"(?<!\d)(\d+)\.(\d+)\.(\d+)", str(detail.get("firmwareVersion", "")))
-        if firmware:
-            ad5x_manual = tuple(map(int, firmware.groups())) >= (1, 1, 6)
+    ad5x_manual = False
+    if family == "ad5x":
+        firmware = re.fullmatch(r"(?:AD5X-)?v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})(?:-\d+\.\d+\.\d+)*",
+                                str(detail.get("firmwareVersion", "")).strip(), re.I)
+        ad5x_manual = firmware is not None and tuple(map(int, firmware.groups())) >= (1, 1, 6)
     motion = tcp_motion or ad5x_manual
     filament = tcp_motion or (ad5x_manual and detail.get("extrudeCtrl") == 1)
     hot = (nozzle if nozzle is not None else detail_number(detail, "rightTemp", 0, 500)) or 0
@@ -4541,7 +5759,7 @@ def manual_controls(detail, state, tcp_model="", nozzle=None, *, tcp_idle_after_
         if not error:
             allowed.extend(f"heat{temp}" for temp in range(180, 281, 20))
     if idle:
-        if isinstance(error, str) and error.strip():
+        if error:
             if ad5x_manual:
                 allowed.append("clear")
         else:
@@ -4852,12 +6070,12 @@ def read_http_status(host, serial, check_code):
                  "tools": detail_number(detail, "nozzleCnt", 1, 16)},
         "sensors": {"led": led == "open" if led in {"open", "close"} else None,
                     "door": door if creator_pro and door in {"open", "close"} else "",
-                    "errorCode": field("errorCode"), "endstops": {}, "moveMode": ""},
+                    "errorCode": printer_error_code(detail), "endstops": {}, "moveMode": ""},
     }
 
 
 def read_status(host, check_code, include_details=False):
-    with socket.create_connection((host, PORT), timeout=2) as sock:
+    with monitoring_socket(host) as sock:
         deadline = time.monotonic() + 2.5
         temp = command(sock, "M105", deadline)
         progress = command(sock, "M27", deadline)
@@ -4904,13 +6122,13 @@ def read_status(host, check_code, include_details=False):
     if serial:
         detail, time_hint = read_job_detail(serial[1], check_code, host)
         http_state = str(detail.get("status", "")).strip().upper()
-        if http_state not in {"READY", "IDLE"} or detail.get("errorCode"):
+        if http_state not in {"READY", "IDLE"} or printer_error_code(detail):
             homing_park = None
         if http_state == "CALIBRATE_DOING":
             state = "CALIBRATING"
         elif family == "5m" and state in {"READY", "IDLE"} and http_state in CANCELLED_JOB:
             state = http_state
-            tcp_idle_after_cancel = move_mode in {"READY", "IDLE"} and not detail.get("errorCode")
+            tcp_idle_after_cancel = move_mode in {"READY", "IDLE"} and not printer_error_code(detail)
     elif state in ACTIVE_JOB:
         if not check_code:
             time_hint = "Enter your CheckCode in the plugin settings"
@@ -4962,7 +6180,7 @@ def read_status(host, check_code, include_details=False):
             if match:
                 endstops[axis] = int(match[1])
     led = re.search(r"^LED:[ \t]*(\d+)", status, re.M)
-    sensors = {"endstops": endstops,
+    sensors = {"endstops": endstops, "errorCode": printer_error_code(detail),
                "led": bool(int(led[1])) if led else None,
                "moveMode": move_mode, "stationaryCandidate": homing_park,
                "homingPark": homing_park if at_5m_park(homing_park) else None}
@@ -5146,6 +6364,24 @@ class FlashForge:
         return read_preview(self.host, path)
 
 
+def printable_file_ids(files, family):
+    # M661 may list several directories. HTTP accepts only a basename, while
+    # the legacy TCP print command addresses files in the user directory.
+    counts = Counter(name.casefold() for name, _ in files.values())
+    printable = set()
+    for key, (name, path) in files.items():
+        if counts[name.casefold()] != 1:
+            continue
+        if isinstance(path, bytes):
+            raw = name.encode("utf-8")
+            if path != b"/user/" + raw and (family in {"3", "4"} or path != b"/" + raw):
+                continue
+        elif path != name or family in {"3", "4"}:
+            continue
+        printable.add(key)
+    return printable
+
+
 def preview_type(image):
     if image and image.startswith(PNG_HEADER) and image.endswith(PNG_END):
         return "image/png"
@@ -5198,6 +6434,99 @@ def preview_digest(adapter, path):
     return hashlib.sha256(image).hexdigest() if image else ""
 
 
+def history_identity(status):
+    serial = status.get("info", {}).get("serial")
+    if not isinstance(serial, str) or not serial.strip():
+        return ""
+    return hashlib.sha256(serial.strip().encode("utf-8")).hexdigest()
+
+
+def continues_history(job, status, now):
+    """Reconcile observations only. Never authorize printer commands with this test."""
+    if not job.get("file") or job["file"] != status["file"] or job.get("seen") is None:
+        return False
+    before, after = job.get("elapsed"), status.get("elapsed")
+    layer, next_layer = job.get("layer"), status.get("layer")
+    if layer is not None and next_layer is not None and next_layer < layer:
+        return False
+    if before is None or after is None or after < before:
+        return False
+    gap = now - job["seen"]
+    if gap < 0:
+        return False
+    if job.get("lastState") == status.get("state") == "PAUSED":
+        if layer is not None and layer == next_layer and after == before and before > 0:
+            return True
+    # A new run can have accumulated at most 'gap' seconds since last contact.
+    return after > gap and abs(after - before - gap) <= 10
+
+
+class HistoryMedia:
+    """Local, bounded store. Keys are per-run random IDs, never printer filenames."""
+    valid_key = re.compile(r"[0-9a-f]{32}-(?:model|camera)")
+
+    def __init__(self, storage):
+        self.root = storage / "history-media"
+        self.lock = threading.Lock()
+
+    def entries(self):
+        if self.root.is_symlink():
+            return {}
+        return {p.name: p for p in self.root.glob("*") if self.valid_key.fullmatch(p.name)
+                and not p.is_symlink() and p.is_file()}
+
+    def store(self, key, image):
+        if (not self.valid_key.fullmatch(key) or not image or len(image) > MAX_PREVIEW
+                or not preview_type(image)):
+            return
+        with self.lock:
+            if self.root.is_symlink():
+                return
+            self.root.mkdir(exist_ok=True)
+            path = self.root / key
+            if path.exists() or path.is_symlink():
+                return
+            with path.open("xb") as out:
+                out.write(image)
+            total = 0
+            for item in sorted(self.entries().values(), key=lambda p: p.stat().st_mtime_ns, reverse=True):
+                total += item.stat().st_size
+                if total > HISTORY_IMAGE_BUDGET:
+                    item.unlink()
+
+    def read(self, key):
+        if not self.valid_key.fullmatch(key):
+            return None
+        with self.lock:
+            path = self.root / key
+            if self.root.is_symlink() or path.is_symlink():
+                return None
+            try:
+                with path.open("rb") as source:
+                    image = source.read(MAX_PREVIEW + 1)
+            except OSError:
+                return None
+            return image if len(image) <= MAX_PREVIEW and preview_type(image) else None
+
+    def describe(self, printers):
+        with self.lock:
+            try:
+                keys = self.entries()
+            except OSError:
+                keys = {}
+            for printer in printers:
+                for job in printer["jobs"]:
+                    run = job.get("run", "")
+                    if run + "-model" in keys:
+                        job["preview"] = run + "-model"
+                    if run + "-camera" in keys:
+                        try:
+                            job["capturedAt"] = int(keys[run + "-camera"].stat().st_mtime)
+                            job["snapshot"] = run + "-camera"
+                        except OSError:
+                            pass
+
+
 class PrintHistory:
     def __init__(self, path):
         self.path = path
@@ -5225,6 +6554,13 @@ class PrintHistory:
                     job["result"] = "unknown"
                 for field, default in (("file", ""), ("elapsed", None), ("layer", None)):
                     job.setdefault(field, default)
+                for key, size in (("device", 64), ("run", 32)):
+                    if not isinstance(job.get(key), str) or not re.fullmatch(r"[a-f0-9]{%d}" % size, job[key]):
+                        job.pop(key, None)
+                if type(job.get("idleAt")) is not int:
+                    job.pop("idleAt", None)
+                if not self.valid_estimate(job.get("filament")):
+                    job.pop("filament", None)
                 raw_events = job.get("events")
                 job["events"] = [event for event in raw_events[-32:]
                                  if isinstance(event, list) and len(event) == 2
@@ -5252,6 +6588,10 @@ class PrintHistory:
             self.error = ""
             self.dirty = False
 
+    @staticmethod
+    def valid_estimate(value):
+        return type(value) in (float, int) and 0 < value < math.inf
+
     def record_event(self, job, now, label):
         job["events"] = [*job.get("events", []), [now, label]][-32:]
         self.dirty = True
@@ -5268,24 +6608,35 @@ class PrintHistory:
         return True
 
     def observe(self, status, now):
-        job = self.jobs[0] if self.jobs and self.jobs[0]["result"] == "active" else None
+        head = self.jobs[0] if self.jobs else None
+        job = head if head and head["result"] == "active" else None
         name = status["file"]
         elapsed, layer = status["elapsed"], status["layer"]
         state = status["state"]
         write_now = False
+        device = history_identity(status)
+        if head and head["result"] == "unknown" and "idleAt" in head:
+            idle_at = head.pop("idleAt")
+            self.dirty = write_now = True
+            if (0 <= now - idle_at <= HISTORY_IDLE_WINDOW and head.get("device", "") == device
+                    and (status["active"] or status["complete"]) and continues_history(head, status, now)):
+                job = head
+                job["result"] = "active"
         if job:
-            changed = bool(job["file"] and name and job["file"] != name)
+            changed = bool((job["file"] and name and job["file"] != name)
+                           or (job.get("device") and device and job["device"] != device))
             reset = status["active"] and (
                 (elapsed is not None and job["elapsed"] is not None and elapsed + 10 < job["elapsed"])
                 or (layer is not None and job["layer"] is not None and layer + 1 < job["layer"])
             )
             gap = now - job["seen"] > MAX_JOB_GAP
-            if (gap and (status["active"] or status["complete"]) and name and name == job["file"]
-                    and elapsed is not None and job["elapsed"] is not None):
-                # A continuing job advances by the time we were away. A new
-                # run of the same file has a different inferred start time.
-                gained = elapsed - job["elapsed"]
-                gap = abs(gained - (now - job["seen"])) > 10 or elapsed <= now - job["seen"]
+            if gap and (status["active"] or status["complete"]):
+                gap = not continues_history(job, status, now)
+            if device and not changed:
+                job["device"] = device
+            if not changed and not gap and job.get("events") and job["events"][-1][1] == "Connection lost":
+                self.record_event(job, now, "Connection restored")
+                write_now = True
             if changed or reset or gap:
                 job["result"] = "unknown"
             elif status["complete"]:
@@ -5294,6 +6645,8 @@ class PrintHistory:
                 job["result"] = ENDED_JOB[state]
             elif state in {"READY", "IDLE"}:
                 job["result"] = "unknown"
+                if now - job["seen"] <= HISTORY_IDLE_WINDOW:
+                    job["idleAt"] = now
             if job["result"] != "active":
                 if job["result"] != "unknown":
                     job["ended"] = now
@@ -5306,8 +6659,11 @@ class PrintHistory:
                 job = None
 
         if status["active"] and not job:
-            job = {"file": name, "started": now - (elapsed or 0), "seen": now,
+            job = {"file": name, "started": max(0, now - (elapsed or 0)), "seen": now,
+                   "run": secrets.token_hex(16),
                    "elapsed": elapsed, "layer": layer, "result": "active"}
+            if device:
+                job["device"] = device
             self.record_event(job, job["started"], "Printing started")
             if state == "PAUSED":
                 self.record_event(job, now, "Print paused")
@@ -5319,9 +6675,6 @@ class PrintHistory:
             events = job.get("events", [])
             if not events:
                 self.record_event(job, job["started"], "Printing started")
-            elif events[-1][1] == "Connection lost":
-                self.record_event(job, now, "Connection restored")
-                write_now = True
             previous = job.get("lastState")
             if state == "PAUSED" and previous != "PAUSED":
                 self.record_event(job, now, "Print paused")
@@ -5334,7 +6687,17 @@ class PrintHistory:
             job["seen"] = now
             job["elapsed"] = elapsed if elapsed is not None else job["elapsed"]
             job["layer"] = layer if layer is not None else job["layer"]
+            if not job.get("run"):
+                job["run"] = secrets.token_hex(16)
+                write_now = True
             self.dirty = True
+        # The device reports an estimate for the entire job while printing.
+        # Keep it through pauses and completion, never infer it from elapsed time.
+        if status["active"] and job and self.valid_estimate(status.get("filament")):
+            if job.get("filament") != status["filament"]:
+                write_now = write_now or "filament" not in job
+                job["filament"] = status["filament"]
+                self.dirty = True
         if write_now or now - self.saved_at >= HISTORY_CHECKPOINT:
             self.save(now)
 
@@ -5356,6 +6719,8 @@ class PrinterMonitor:
     def __init__(self, adapter, history_path):
         self.adapter = adapter
         self.history = PrintHistory(history_path)
+        self.sample_lock = threading.Lock()
+        self.retired = False
         self.temperatures = deque(maxlen=361)
         self.files = {}
         self.file_order_path = history_path.with_suffix(".files.json")
@@ -5574,60 +6939,77 @@ class PrinterMonitor:
         elif phase and now >= self.calibration_deadline:
             self.calibration = None
 
+    def retire(self):
+        # A network read may outlive unload. Drain only the local commit, never
+        # the network request, before releasing the history file to a new owner.
+        with self.sample_lock:
+            if self.retired:
+                return
+            self.retired = True
+            self.history.save(int(time.time()))
+
     def sample(self, now):
         if self.permission_denied:
             return
         probe_camera = time.monotonic() >= self.next_camera_probe
+        status = None
+        denied = False
+        message = "The printer did not respond"
         try:
             status = self.adapter.status(include_details=probe_camera)
         except PermissionError:
-            with self.state_lock:
-                self.latest = None
-                self.permission_denied = True
-                self.error = "Allow access to the printer, then reload the plugin."
+            denied = True
+            message = "Allow access to the printer, then reload the plugin."
         except PrinterAPIError as error:
-            with self.state_lock:
-                self.latest = None
-                self.error = str(error)
+            message = str(error)
         except (OSError, ValueError):
+            pass
+        with self.sample_lock:
+            if self.retired:
+                return
+            if status is not None:
+                self._record_sample(status, now, probe_camera)
+                return
+            changed = self.history.connection_lost(now)
             with self.state_lock:
                 self.latest = None
-                self.error = "The printer did not respond"
-        else:
-            self.history.observe(status, now)
-            with self.state_lock:
-                self.error = ""
-                status["observedAt"] = now
-                if status.get("active") and status.get("file") and status.get("info", {}).get("serial"):
-                    previous_token = self.latest.get("jobToken") if same_observed_job(self.latest, status) else None
-                    status["jobToken"] = previous_token or secrets.token_hex(16)
-                self.update_manual_home(status)
-                observation = self.homing_park_observation
-                if (self.manual_target_deadline > time.monotonic() or
-                        (observation and observation[2] - observation[1] < stationary_check_seconds(observation[0])
-                         and not self.matches_manual_target(observation[0]))):
-                    self.next_due = min(getattr(self, "next_due", 0), time.monotonic() + 1)
-                self.update_calibration(status, now)
-                self.latest = status
-                sample = {"t": now * 1000, **status["temperatures"]}
-                for index, tool in enumerate(status.get("tools", []), 1):
-                    sample[f"t{index}"] = tool["actual"]
-                    sample[f"t{index}Target"] = tool["target"]
-                self.temperatures.append(sample)
-                self.history_snapshot = [job.copy() for job in self.history.jobs]
-                self.history_error = self.history.error
-                if probe_camera or status["cameraUrl"]:
-                    self.camera_url = status["cameraUrl"]
-                    self.next_camera_probe = time.monotonic() + 60
-            return
-        changed = self.history.connection_lost(now)
+                self.permission_denied = denied
+                self.error = message
+                if changed:
+                    self.history_snapshot = [job.copy() for job in self.history.jobs]
+                    self.history_error = self.history.error
+                if time.monotonic() >= self.manual_home_until or denied:
+                    self.manual_home_until = 0
+                self.homing_park_observation = None
+
+    def _record_sample(self, status, now, probe_camera):
+        status["errorDescription"] = error_description(status.get("info", {}).get("model"),
+                                                       status.get("sensors", {}).get("errorCode"))
+        self.history.observe(status, now)
         with self.state_lock:
-            if changed:
-                self.history_snapshot = [job.copy() for job in self.history.jobs]
-                self.history_error = self.history.error
-            if time.monotonic() >= self.manual_home_until or self.permission_denied:
-                self.manual_home_until = 0
-            self.homing_park_observation = None
+            self.error = ""
+            status["observedAt"] = now
+            if status.get("active") and status.get("file") and status.get("info", {}).get("serial"):
+                previous_token = self.latest.get("jobToken") if same_observed_job(self.latest, status) else None
+                status["jobToken"] = previous_token or secrets.token_hex(16)
+            self.update_manual_home(status)
+            observation = self.homing_park_observation
+            if (self.manual_target_deadline > time.monotonic() or
+                    (observation and observation[2] - observation[1] < stationary_check_seconds(observation[0])
+                     and not self.matches_manual_target(observation[0]))):
+                self.next_due = min(getattr(self, "next_due", 0), time.monotonic() + 1)
+            self.update_calibration(status, now)
+            self.latest = status
+            sample = {"t": now * 1000, **status["temperatures"]}
+            for index, tool in enumerate(status.get("tools", []), 1):
+                sample[f"t{index}"] = tool["actual"]
+                sample[f"t{index}Target"] = tool["target"]
+            self.temperatures.append(sample)
+            self.history_snapshot = [job.copy() for job in self.history.jobs]
+            self.history_error = self.history.error
+            if probe_camera or status["cameraUrl"]:
+                self.camera_url = status["cameraUrl"]
+                self.next_camera_probe = time.monotonic() + 60
 
 
 class UploadInProgress(Exception):
@@ -5682,6 +7064,9 @@ def monitor_identity(url):
     parts = url.path.strip("/").split("/")
     if parts in ([""], [SETUP_PAGE]):
         return ""
+    # Printer Monitor 0.2.x used both forms on its local loopback ports.
+    if parts[0] == "flashforge" and (len(parts) == 2 or parts[2:] == ["web"]):
+        parts = parts[1:2]
     try:
         return local_address(parts[0]) if len(parts) == 1 else None
     except ValueError:
@@ -5737,6 +7122,10 @@ class LoopbackServer(LoopbackHTTPServer):
     def configure(self, get_config, storage):
         self.get_config = get_config
         self.storage = storage
+        self.media = HistoryMedia(storage)
+        self.resume_notice_until = 0
+        self.restore_native = None
+        self.profile_info = None
         self.monitors = {}
         self.error = ""
         self.state_lock = threading.Lock()
@@ -5757,6 +7146,7 @@ class LoopbackServer(LoopbackHTTPServer):
                               if isinstance(names, dict) else {})
         self.printer_locks = {}
         self.upload_gate = threading.Condition()
+        self.read_sockets = set()
         self.active_printer_io = 0
         self.uploads = {}
         self.discovery_lock = threading.Lock()
@@ -5862,8 +7252,13 @@ class LoopbackServer(LoopbackHTTPServer):
                     jobs = [{**job, "result": "unknown"} if job["result"] == "active" else job for job in jobs]
             else:
                 jobs, error = [], ""
+            # Strip internal observations. A stable device token is used only to
+            # offer an opt-in view across IPs, never to change the printer profile.
+            jobs = [{k: v for k, v in job.items() if k not in ("idleAt", "snapshot", "preview", "capturedAt")}
+                    for job in jobs]
             printers.append({"host": host, "name": name, "jobs": jobs, "error": error,
                              "stats": history_stats(jobs, now)})
+        self.media.describe(printers)
         jobs = [job for printer in printers for job in printer["jobs"]]
         jobs.sort(key=lambda job: job["started"], reverse=True)
         return {"printers": printers, "stats": history_stats(jobs, now)}
@@ -5910,6 +7305,7 @@ class LoopbackServer(LoopbackHTTPServer):
                     "lastCompleted": last_completed_job(history)}
             if data:
                 item.update(state=data.get("state"), observedAt=data.get("observedAt"), status=data.get("status"), percent=data.get("percent"),
+                            device=history_identity(data),
                             remaining=data.get("remaining"), file=data.get("file"),
                             nozzle=data.get("nozzle"), bed=data.get("bed"),
                             printing=bool(data.get("active")), complete=bool(data.get("complete")))
@@ -5969,12 +7365,23 @@ class LoopbackServer(LoopbackHTTPServer):
                 if self.upload_active() or self.stopping.is_set():
                     raise UploadInProgress
                 self.active_printer_io += 1
+                previous = getattr(_printer_request, "current", None)
+                _printer_request.current = self, self.upload_generation
             try:
                 yield
             finally:
+                _printer_request.current = previous
                 with self.upload_gate:
                     self.active_printer_io -= 1
                     self.upload_gate.notify_all()
+
+    def interrupt_reads(self):
+        # Called under upload_gate. The owning thread closes its socket.
+        for sock in self.read_sockets:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def begin_upload(self, name=""):
         # The Orca upload worker calls this before opening its printer connection.
@@ -5983,8 +7390,12 @@ class LoopbackServer(LoopbackHTTPServer):
         with self.upload_gate:
             now = time.monotonic()
             self.uploads = {key: deadlines for key, deadlines in self.uploads.items()
-                            if key == name or deadlines[-1] > now}
-            self.uploads.setdefault(name, deque()).append(now + UPLOAD_TIMEOUT)
+                            if deadlines[-1] > now}
+            deadlines = self.uploads.setdefault(name, deque())
+            while deadlines and deadlines[0] <= now:
+                deadlines.popleft()
+            deadlines.append(now + UPLOAD_TIMEOUT)
+            self.interrupt_reads()
             with self.source_lock:
                 self.upload_generation += 1
                 # Orca reports the local temporary filename, not the destination.
@@ -5997,10 +7408,59 @@ class LoopbackServer(LoopbackHTTPServer):
         with self.upload_gate:
             deadlines = self.uploads.get(name)
             if deadlines:
-                deadlines.popleft()
+                now = time.monotonic()
+                while deadlines and deadlines[0] <= now:
+                    deadlines.popleft()
+                if deadlines:
+                    deadlines.popleft()
                 if not deadlines:
                     del self.uploads[name]
             self.file_catalog_revision += 1
+            if not self.upload_active():
+                self.resume_notice_until = time.monotonic() + 10
+
+    def save_job_images(self, entry, monitor):
+        # Optional work after publishing the sample and notifying Orca. Respect
+        # the same upload gate as ordinary printer reads. Never open external URLs.
+        with monitor.state_lock:
+            data = monitor.latest
+            job = monitor.history_snapshot[0] if monitor.history_snapshot else {}
+            camera = monitor.camera_url
+        run = job.get("run")
+        if not data or not run or not job.get("file") or job.get("device", "") != history_identity(data):
+            return
+        host = entry["host"]
+        if job["result"] == "complete" and job.get("ended") == data.get("observedAt"):
+            if (self.notifications.get("capture") and camera and not data.get("managedCamera")
+                    and getattr(monitor, "captured_run", None) != run):
+                address = urlsplit(camera)
+                if address.hostname == host and address.username is None and address.scheme in {"http", "https"}:
+                    monitor.captured_run = run
+                    with self.printer_io(host):
+                        image = read_snapshot(camera)
+                    self.media.store(run + "-camera", image)
+        if (job["result"] != "active" or not data.get("active") or not self.notifications.get("archive")
+                or getattr(monitor, "archived_run", None) == run):
+            return
+        if getattr(monitor, "preview_attempt", None) != run:
+            monitor.preview_attempt, monitor.preview_tries = run, 0
+        if monitor.preview_tries >= 2 or self.upload_active():
+            return
+        monitor.preview_tries += 1
+        if self.media.read(run + "-model"):
+            monitor.archived_run = run
+            return
+        with self.printer_io(host):
+            candidates = [path for name, path in monitor.adapter.files().values() if name == job["file"]]
+            if self.upload_active():
+                return
+            if len(candidates) != 1:
+                if candidates:
+                    monitor.archived_run = run
+                return
+            image = monitor.adapter.preview(candidates[0])
+        self.media.store(run + "-model", image)
+        monitor.archived_run = run
 
     def poll_device(self, entry, monitor):
         try:
@@ -6014,15 +7474,17 @@ class LoopbackServer(LoopbackHTTPServer):
                     self.notify(monitor)
                 except Exception:
                     pass
+            try:
+                self.save_job_images(entry, monitor)
+            except (OSError, ValueError, RuntimeError, http.client.HTTPException, UploadInProgress):
+                # Preview and camera failures must not mark a printer offline.
+                pass
         except UploadInProgress:
             monitor.next_due = 0
         except Exception:
             with monitor.state_lock:
                 monitor.latest = None
                 monitor.error = "Could not update printer data."
-        finally:
-            if self.stopping.is_set():
-                monitor.history.save(int(time.time()))
 
     def poll_printer(self):
         try:
@@ -6042,7 +7504,7 @@ class LoopbackServer(LoopbackHTTPServer):
                                 lock = self.printer_locks.setdefault(host, threading.Lock())
                             if lock.acquire(blocking=False):
                                 try:
-                                    self.monitors.pop(host).history.save(now)
+                                    self.monitors.pop(host).retire()
                                 finally:
                                     lock.release()
                         for entry in entries:
@@ -6079,8 +7541,7 @@ class LoopbackServer(LoopbackHTTPServer):
                 self.stopping.wait(0.5)
         finally:
             for monitor in list(self.monitors.values()):
-                if not monitor.poll_worker or not monitor.poll_worker.is_alive():
-                    monitor.history.save(int(time.time()))
+                monitor.retire()
 
     def serve_forever(self, poll_interval=0.5):
         worker = threading.Thread(target=self.poll_printer, name="FlashForge Device Tab poller", daemon=True)
@@ -6090,6 +7551,8 @@ class LoopbackServer(LoopbackHTTPServer):
 
     def shutdown(self):
         self.stopping.set()
+        with self.upload_gate:
+            self.interrupt_reads()
         super().shutdown()
 
     def server_close(self):
@@ -6098,6 +7561,8 @@ class LoopbackServer(LoopbackHTTPServer):
         super().server_close()
         if self.poller is not None:
             self.poller.join(timeout=3)
+        for monitor in list(getattr(self, "monitors", {}).values()):
+            monitor.retire()
 
     def get_request(self):
         connection, address = super().get_request()
@@ -6165,11 +7630,23 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 or self.headers.get("Origin") != f"http://{authority}"
                 or self.headers.get("Sec-Fetch-Site") not in (None, "same-origin")
                 or action not in ("settings", "action", "diagnostics", "notifications", "camera-stream",
-                                  "discover", "test-printer", "print-source", "upload-file", "confirm-bed-clear")):
+                                  "restore-page", "discover", "test-printer", "print-source", "upload-file", "confirm-bed-clear")):
             self.reply_json({"error": "Open the monitor in OrcaSlicer."}, 403)
             return
         endpoint, route = self.request_route()
-        if route in {"camera-stream", "action", "print-source", "upload-file", "confirm-bed-clear"} or (route == "diagnostics" and "?" in self.path):
+        if route == action == "restore-page":
+            try:
+                token = self.headers.get("X-Device-Profile", "")
+                if (not self.server.restore_native or not re.fullmatch(r"[a-f0-9]{64}", token)
+                        or self.server.upload_active() or urlsplit(self.path).query):
+                    raise ValueError
+                self.server.restore_native(endpoint, token)
+            except (OSError, ValueError, RuntimeError, AttributeError):
+                self.reply_json({"error": "The active printer profile changed. Try again."}, 409)
+            else:
+                self.reply_json({"restored": True})
+            return
+        if route in {"camera-stream", "action", "print-source", "upload-file", "confirm-bed-clear", "diagnostics"}:
             try:
                 endpoint = self.checked_printer(endpoint)
             except (OSError, RuntimeError, ValueError) as error:
@@ -6226,9 +7703,10 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 if not 0 < length <= 512:
                     raise ValueError
                 prefs = json.loads(self.rfile.read(length))
-                if not isinstance(prefs, dict) or prefs.keys() != NOTIFICATIONS.keys() or any(type(v) is not bool for v in prefs.values()):
+                if not isinstance(prefs, dict) or not prefs or not prefs.keys() <= NOTIFICATIONS.keys() or any(type(v) is not bool for v in prefs.values()):
                     raise ValueError
                 with self.server.state_lock:
+                    prefs = {**self.server.notifications, **prefs}
                     path = self.server.storage / "notifications.json"
                     temp = path.with_suffix(".tmp")
                     temp.write_text(json.dumps(prefs), encoding="utf-8")
@@ -6248,15 +7726,18 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 return
             try:
                 with self.server.printer_io(endpoint):
-                    status = FlashForge(endpoint, entry["code"], entry["serial"]).status(True)
+                    status = self.connection_status(endpoint, entry["code"], entry["serial"])
                     monitor = self.server.monitors.get(endpoint)
                     if monitor is not None:
                         with monitor.state_lock:
                             if monitor.permission_denied:
                                 monitor.permission_denied = False
                                 monitor.next_due = 0.0
-                self.reply_json({"transport": status["transport"], "authenticated": status["jobControls"],
-                                 "cameraReported": bool(status["cameraUrl"]), "telemetry": True})
+                report = {"transport": status["transport"], "authenticated": status["jobControls"],
+                          "cameraReported": bool(status["cameraUrl"]), "telemetry": True}
+                if parse_qs(urlsplit(self.path).query).get("capabilities") == ["1"]:
+                    report.update(capability_report(status, entry, monitor))
+                self.reply_json(report)
             except UploadInProgress:
                 self.reply_json({"error": "Monitoring is paused during file transfer."}, 503)
             except (OSError, ValueError) as error:
@@ -6339,7 +7820,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 raise ValueError("The printer must be idle to upload a file.")
             detail = printer_api(endpoint, serial, entry["code"], "/detail").get("detail", {})
             if (not isinstance(detail, dict) or str(detail.get("status", "")).upper() not in {"READY", "IDLE"}
-                    or detail.get("errorCode")):
+                    or printer_error_code(detail)):
                 raise ValueError("The printer must be idle and free of errors to upload a file.")
             previous = monitor.update_file_catalog(adapter.files())
             if any(name.casefold() == file[0].casefold() for file in previous.values()):
@@ -6359,6 +7840,13 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     return status["state"]
             raise ValueError("The printer accepted the transfer, but the file and idle state could not both be verified.")
 
+    @staticmethod
+    def connection_status(host, code, serial):
+        status = FlashForge(host, code, serial).status(True)
+        if serial and status["info"].get("serial") != serial:
+            raise PrinterAPIError("Check the printer serial number and CheckCode.")
+        return status
+
     def test_printer(self):
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -6366,7 +7854,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 raise ValueError("Invalid printer entry.")
             host, code, serial = printer_credentials(json.loads(self.rfile.read(length)))
             with self.server.printer_io(host):
-                status = FlashForge(host, code, serial).status(True)
+                status = self.connection_status(host, code, serial)
             if code and status.get("transport") == "TCP":
                 raise ValueError("Basic readings received. CheckCode could not be verified.")
             self.reply_json({"model": status["info"].get("model", ""), "transport": status["transport"]})
@@ -6610,7 +8098,8 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            page = render_page(PAGE, self.server.language_for(self.headers.get("User-Agent", "")), printer=MONITOR_TITLE)
+            page = render_page(PAGE, self.server.language_for(self.headers.get("User-Agent", "")),
+                               printer=MONITOR_TITLE, defaultPrinter=escape(configured))
             self.reply(page.encode("utf-8"), "text/html; charset=utf-8")
             return
         if self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none"):
@@ -6621,6 +8110,10 @@ class MonitorHandler(BaseHTTPRequestHandler):
             return
         if route == "history":
             self.reply_json(self.server.history_payload())
+            return
+        if route.startswith("history-image/"):
+            image = self.server.media.read(route.removeprefix("history-image/"))
+            self.reply(image or b"", preview_type(image) or "image/png", 200 if image else 404)
             return
         if route == "placement":
             self.reply_json({"placement": self.server.placement})
@@ -6664,6 +8157,9 @@ class MonitorHandler(BaseHTTPRequestHandler):
                             "cameraUrl": monitor.camera_url}
                 data["stats"] = history_stats(monitor.history_snapshot, int(time.time()))
                 data["printers"] = self.server.fleet_payload(endpoint)
+                data["profile"] = self.server.profile_info() if self.server.profile_info else {}
+                data["transfer"] = ("sending" if uploading else "resumed"
+                                    if time.monotonic() < self.server.resume_notice_until else "")
                 data["language"] = self.server.language_for(self.headers.get("User-Agent", ""))
                 self.reply_json(data)
                 return
@@ -6685,11 +8181,13 @@ class MonitorHandler(BaseHTTPRequestHandler):
             if route == "files":
                 with self.server.printer_io(endpoint):
                     files = monitor.update_file_catalog(monitor.adapter.files())
+                    monitor.catalog_seen = history_identity(data)
                     revision = self.server.file_catalog_revision
                 family = manual_family(data["info"].get("model"))
                 serial = data["info"].get("serial") or ""
+                printable = printable_file_ids(files, family)
                 with self.server.source_lock:
-                    entries = [{"id": key, "name": name,
+                    entries = [{"id": key, "name": name, "canPrint": key in printable,
                                 "savedSource": family == "creator" and serial + ":" + key in self.server.sources}
                                for key, (name, _) in files.items()]
                 model = data["info"].get("model", "")
@@ -6857,6 +8355,8 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
             server.notify = self.notify
             server.check_view = self.check_view
             server.setup_profile = self.setup_profile
+            server.profile_info = self.profile_info
+            server.restore_native = self.restore_native
             server.apply_settings = self.apply_settings
             worker.start()
         except Exception:
@@ -6909,6 +8409,15 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
         print_host = preset.config_value("print_host") or ""
         current_url = preset.config_value(DEVICE_UI_KEY) or ""
         if self.active_placement == "device":
+            if self.native_marker(preset.name, print_host).exists():
+                # Restore even if Orca discarded unsaved preset edits on exit.
+                if monitor_identity(current_url) is not None:
+                    self.switch_view(expected_profile=(preset.name, print_host, current_url), native=True)
+                return
+            if (current_url and monitor_identity(current_url) is None
+                    and self.original_page(preset.name, current_url) != current_url):
+                # Respect an address manually repaired after our initial setup.
+                return
             target = self.device_monitor_url(print_host)
             if not target or current_url == target:
                 return
@@ -7037,7 +8546,33 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
             raise ValueError("Could not read the saved printer web interface URLs.")
         return pages
 
-    def switch_view(self, *, expected_profile=None):
+    def native_marker(self, name, host):
+        digest = hashlib.sha256(json.dumps([name, host]).encode()).hexdigest()
+        return self._page_store.with_name(f"native-{digest}.json")
+
+    def profile_info(self):
+        try:
+            preset = orca.host.preset_bundle().current_printer_preset()
+            if is_flashforge_profile(preset):
+                host = preset.config_value("print_host") or ""
+                url = preset.config_value(DEVICE_UI_KEY) or ""
+                info = {"host": printer_endpoint(host) if host else ""}
+                if self.active_placement == "device" and monitor_identity(url):
+                    info["token"] = hashlib.sha256(json.dumps([preset.name, host, url]).encode()).hexdigest()
+                return info
+        except (AttributeError, OSError, RuntimeError, ValueError):
+            pass
+        return {}
+
+    def restore_native(self, endpoint, token):
+        preset = orca.host.preset_bundle().current_printer_preset()
+        self.check_profile_view(preset, endpoint)
+        expected = (preset.name, preset.config_value("print_host") or "", preset.config_value(DEVICE_UI_KEY) or "")
+        if not endpoint or not token or hashlib.sha256(json.dumps(expected).encode()).hexdigest() != token:
+            raise ValueError("The active printer profile changed. Try again.")
+        self.switch_view(expected_profile=expected, native=True)
+
+    def switch_view(self, *, expected_profile=None, native=False):
         if not self._switch_lock.acquire(blocking=False):
             raise ValueError("A page switch is already in progress.")
         try:
@@ -7052,12 +8587,19 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
             if expected_profile is not None and expected_profile != (preset.name, print_host, current_url):
                 raise ValueError("The active printer profile changed. Try again.")
             current_view = monitor_identity(current_url)
-            show_monitor = self.active_placement == "device"
+            marker = self.native_marker(preset.name, print_host)
+            show_monitor = self.active_placement == "device" and not native
+            if expected_profile is not None and show_monitor and marker.exists():
+                return ""
+            if native and (current_view is None or self.active_placement != "device"):
+                raise ValueError("The active printer profile changed. Try again.")
             target = self.device_monitor_url(print_host) if show_monitor else None
             if show_monitor and target is None:
                 raise ValueError("The printer address in the plugin settings does not match the active profile.")
             if (show_monitor and current_url == target
                     or not show_monitor and current_view is None):
+                if show_monitor and expected_profile is None:
+                    marker.unlink(missing_ok=True)
                 return ("FlashForge Device Tab is in the Printer tab." if show_monitor
                         else "Open the FlashForge tab to see the monitor.")
             transaction = orca.host.preset.printer.begin_update()
@@ -7087,8 +8629,18 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
 
             if self._stopping.is_set():
                 raise ValueError("FlashForge Device Tab is shutting down.")
-            transaction.set(DEVICE_UI_KEY, target)
-            transaction.commit()
+            created = native and not marker.exists()
+            if created:
+                marker.write_text("true", encoding="utf-8")
+            try:
+                transaction.set(DEVICE_UI_KEY, target)
+                transaction.commit()
+            except Exception:
+                if created:
+                    marker.unlink(missing_ok=True)
+                raise
+            if show_monitor and expected_profile is None:
+                marker.unlink(missing_ok=True)
             return message
         finally:
             self._switch_lock.release()
@@ -7127,39 +8679,98 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                 self.save_config(json.dumps(config, ensure_ascii=False))
             if placement is not None:
                 self.write_next_placement(placement)
-        if self.active_placement == "device" and (host != previous_host or first):
+        if self.active_placement == "device" and first:
             self._point_device_tab(host)
         self._view_refresh.set()
         return host
 
     def _point_device_tab(self, host):
-        """Keep the Device tab pointed at the first configured printer."""
+        """Only bootstrap an empty FlashForge profile from its first-run wizard."""
         try:
             preset = orca.host.preset_bundle().current_printer_preset()
             if preset.config_value("host_type") != "flashforge":
                 return
-            print_host = preset.config_value("print_host") or ""
-            current = printer_endpoint(print_host) if print_host else ""
-            if current == host:
+            setup_url = preset.config_value(DEVICE_UI_KEY) or ""
+            if preset.config_value("print_host") or monitor_identity(setup_url) != "":
                 return
             transaction = orca.host.preset.printer.begin_update()
             edited = orca.host.preset_bundle().printers.edited_preset()
             if (edited.name != transaction.target_name or edited.name != preset.name
                     or edited.config_value("host_type") != "flashforge"
-                    or (edited.config_value("print_host") or "") != print_host):
+                    or edited.config_value("print_host")
+                    or edited.config_value(DEVICE_UI_KEY) != setup_url):
                 return
-            if monitor_identity(edited.config_value(DEVICE_UI_KEY) or "") == current:
-                transaction.set(DEVICE_UI_KEY, monitor_url(host))
+            transaction.set(DEVICE_UI_KEY, monitor_url(host))
             transaction.set("print_host", host)
             transaction.commit()
         except (OSError, RuntimeError, ValueError):
             pass
 
+    @staticmethod
+    def reminder(monitor, data, preferences):
+        # Compare successive live samples. A reconnect or a changed job is
+        # not evidence that the first layer has just finished.
+        if not data:
+            monitor.reminder_sample = None
+            return ""
+        now = time.monotonic()
+        previous = getattr(monitor, "reminder_sample", None)
+        monitor.reminder_sample = data
+        active = data and data.get("active")
+        continuous = bool(active and previous and same_observed_job(previous, data)
+                          and data.get("jobToken") == previous.get("jobToken")
+                          and now - getattr(monitor, "reminder_at", now) <= 45)
+        monitor.reminder_at = now
+        state = (data or {}).get("state")
+        if state != "PAUSED" or not continuous or previous.get("state") != "PAUSED":
+            monitor.paused_at = now
+            monitor.pause_sent = False
+        if (state == "PAUSED" and preferences.get("paused") and not monitor.pause_sent
+                and now - monitor.paused_at >= 300):
+            monitor.pause_sent = True
+            return "Paused for 5 minutes"
+        if (continuous and preferences.get("firstLayer") and previous.get("layer") == 1
+                and data.get("layer") == 2 and state in {"PRINTING", "BUILDING", "BUILDING_FROM_SD"}):
+            return "Check the first layer"
+        if state == "ATTENTION" and preferences.get("attention") and getattr(monitor, "last_state", None) != state:
+            return "Attention"
+        return ""
+
+    def open_reminder(self, host, device):
+        """Follow an alert only if the monitored device and active page still match."""
+        try:
+            server = self._server
+            if server is None or self._stopping.is_set():
+                return False
+            host = local_address(host)
+            with server.state_lock:
+                monitor = server.monitors.get(host)
+            if monitor is None or not any(p["host"] == host for p in server.printers()):
+                return False
+            with monitor.state_lock:
+                if not monitor.latest or history_identity(monitor.latest) != device:
+                    return False
+            if self.active_placement == "flashforge":
+                endpoint = "flashforge"
+            else:
+                profile = self.profile_info()
+                if not profile.get("token"):
+                    return False
+                endpoint = local_address(profile.get("host"))
+                self.check_view(endpoint)
+            url = monitor_url(endpoint) + "?printer=" + host
+            html = f'<script>location.replace({json.dumps(url)})</script>'
+            self._reminder_window = orca.host.ui.create_window(html, MONITOR_TITLE, width=1080, height=760)
+            return True
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
+            return False
+
     def notify(self, monitor):
-        """Show a host notification when a job ends."""
+        """Show a host notification for a transition or an enabled reminder."""
         with monitor.state_lock:
             data = monitor.latest
         preferences = getattr(monitor, "notifications", NOTIFICATIONS)
+        reminder = self.reminder(monitor, data, preferences)
         if not data:
             now = time.monotonic()
             if getattr(monitor, "offline_since", None) is None:
@@ -7172,12 +8783,16 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
             monitor.offline_since = None
             monitor.offline_notified = False
             state = data.get("state")
+            if data.get("complete") or state in COMPLETED_JOB:
+                state = "COMPLETED"
         previous = getattr(monitor, "last_state", None)
         if state != "OFFLINE":
             monitor.last_state = state
-        if previous == state:
+        if previous == state and not reminder:
             return
-        if state in ("COMPLETED", "BUILDING_COMPLETED", "FINISHED") and preferences["finished"]:
+        if reminder:
+            message = reminder
+        elif state == "COMPLETED" and preferences["finished"]:
             message = "Print finished"
         elif state in ("CANCELLED", "CANCELED", "STOPPED") and preferences["cancelled"]:
             message = "Print cancelled"
@@ -7190,13 +8805,27 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
         language = self._server.language_for() if self._server is not None else self.host_language
         name = getattr(monitor, "name", "") or translate(language, "Printer")
         message = translate(language, message)
+        if state == "ERROR" and data.get("errorDescription"):
+            message += " · " + translate(language, data["errorDescription"])
         file = (data or {}).get("file") or ""
         try:
             ui = orca.host.ui
             levels = ui.NotificationLevel
             level = getattr(levels, "WarningNotificationLevel" if state in {"ERROR", "OFFLINE"}
                             else "RegularNotificationLevel")
-            ui.push_notification(level, f"{name}: {message}" + (f" — {file}" if file else ""))
+            text = f"{name}: {message}" + (f" — {file}" if file else "")
+            host = getattr(getattr(monitor, "adapter", None), "host", "")
+            if (reminder and host and self._server is not None and hasattr(ui, "create_window")
+                    and (self.active_placement == "flashforge" or self.profile_info().get("token"))):
+                device = history_identity(data)
+                try:
+                    ui.push_notification(level, text, translate(language, "Monitor"),
+                                         lambda: self.open_reminder(host, device))
+                    return
+                except TypeError:
+                    # Older host bindings only accept a level and a message.
+                    pass
+            ui.push_notification(level, text)
         except (AttributeError, RuntimeError, TypeError):
             pass
 
@@ -7267,9 +8896,12 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
             raise ValueError("The printer must be idle.")
         if time.monotonic() < getattr(monitor, "print_request_until", 0):
             raise ValueError("A print request was already sent. Check the printer status.")
-        item = monitor.adapter.files().get(file_id)
+        files = monitor.adapter.files()
+        item = files.get(file_id)
         if not item or item != monitor.files.get(file_id):
             raise ValueError("The file list changed. Refresh Printer Files.")
+        if file_id not in printable_file_ids(files, family):
+            raise ValueError("The file is unavailable or cannot be identified on this printer.")
         name, path = item
         if not name or name in {".", ".."} or any(ord(c) < 32 or c in "/\\" for c in name):
             raise ValueError("Invalid printer file name.")
@@ -7284,9 +8916,8 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                 try:
                     if not re.search(r"^MachineStatus:[ \t]*(READY|IDLE)[ \t]*\r?$", command(sock, "M119"), re.M | re.I):
                         raise ValueError("The printer must be idle.")
-                    raw_name = path.rsplit(b"/", 1)[-1]
                     monitor.print_request_until = time.monotonic() + 60
-                    reply, _ = command_reply(sock, b"M23 0:/user/" + raw_name)
+                    reply, _ = command_reply(sock, b"M23 0:" + path)
                     if re.search(rb"error|failed|not exist|not found|denied", reply, re.I):
                         raise ValueError("Printer rejected the selected file.")
                 finally:
@@ -7438,7 +9069,7 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                             monitor.calibration_deadline = int(time.time()) + 25
                     if key == "clear" or key.startswith("timer"):
                         detail = read_http_detail(host, serial, entry["code"])
-                        if key == "clear" and detail.get("errorCode") == "":
+                        if key == "clear" and "errorCode" in detail and not printer_error_code(detail):
                             return "Printer reports the error cleared."
                         if key.startswith("timer"):
                             minutes = int(key[5:])
@@ -7558,6 +9189,50 @@ FULL_TRANSLATION_LOCALES = (
 )
 
 CORE_MESSAGES = {
+    "After printing": (
+        "Després d’imprimir", "Po tisku", "Nach dem Druck", "Después de imprimir", "Inprimatu ondoren", "Après l’impression", "Nyomtatás után", "Dopo la stampa", "印刷後", "인쇄 후", "Po spausdinimo", "Na het afdrukken",
+        "Po wydruku", "Após a impressão", "După imprimare", "После печати", "Efter utskrift", "หลังพิมพ์", "Baskıdan sonra", "Після друку", "Sau khi in", "打印后", "列印後",
+    ),
+    "Time left": (
+        "Temps restant", "Zbývá", "Restzeit", "Tiempo restante", "Geratzen den denbora", "Temps restant", "Hátralévő idő", "Tempo rimanente", "残り時間", "남은 시간", "Liko", "Resterende tijd",
+        "Pozostało", "Tempo restante", "Timp rămas", "Осталось", "Tid kvar", "เวลาที่เหลือ", "Kalan süre", "Залишилося", "Còn lại", "剩余时间", "剩餘時間",
+    ),
+    "Printer page": (
+        "Pàgina de la impressora", "Stránka tiskárny", "Druckerseite", "Página de la impresora", "Inprimagailuaren orria", "Page de l’imprimante", "Nyomtató oldala", "Pagina stampante", "プリンターのページ", "프린터 페이지", "Spausdintuvo puslapis", "Printerpagina",
+        "Strona drukarki", "Página da impressora", "Pagina imprimantei", "Страница принтера", "Skrivarsida", "หน้าเครื่องพิมพ์", "Yazıcı sayfası", "Сторінка принтера", "Trang máy in", "打印机页面", "印表機頁面",
+    ),
+    "Readings": (
+        "Lectures", "Hodnoty", "Messwerte", "Lecturas", "Irakurketak", "Mesures", "Mért értékek", "Letture", "測定値", "측정값", "Rodmenys", "Metingen",
+        "Odczyty", "Leituras", "Valori", "Показания", "Mätvärden", "ค่าที่อ่านได้", "Ölçümler", "Показники", "Thông số", "读数", "讀數",
+    ),
+    "Fan": (
+        "Ventilador", "Ventilátor", "Lüfter", "Ventilador", "Haizagailua", "Ventilateur", "Ventilátor", "Ventola", "ファン", "팬", "Ventiliatorius", "Ventilator",
+        "Wentylator", "Ventilador", "Ventilator", "Обдув", "Fläkt", "พัดลม", "Fan", "Обдув", "Quạt", "风扇", "風扇",
+    ),
+    "Speed": (
+        "Velocitat", "Rychlost", "Geschwindigkeit", "Velocidad", "Abiadura", "Vitesse", "Sebesség", "Velocità", "速度", "속도", "Greitis", "Snelheid",
+        "Prędkość", "Velocidade", "Viteză", "Скорость", "Hastighet", "ความเร็ว", "Hız", "Швидкість", "Tốc độ", "速度", "速度",
+    ),
+    "Interface layout": (
+        "Disseny de la interfície", "Rozložení rozhraní", "Oberflächenlayout", "Diseño de interfaz", "Interfazearen diseinua", "Disposition de l’interface", "Felület elrendezése", "Aspetto dell’interfaccia", "画面レイアウト", "화면 구성", "Sąsajos išdėstymas", "Indeling",
+        "Układ interfejsu", "Layout da interface", "Aspectul interfeței", "Вид интерфейса", "Gränssnittslayout", "รูปแบบหน้าจอ", "Arayüz düzeni", "Вигляд інтерфейсу", "Bố cục giao diện", "界面布局", "介面配置",
+    ),
+    "Classic": (
+        "Clàssic", "Klasické", "Klassisch", "Clásico", "Klasikoa", "Classique", "Klasszikus", "Classico", "クラシック", "클래식", "Klasikinis", "Klassiek",
+        "Klasyczny", "Clássico", "Clasic", "Классический", "Klassisk", "คลาสสิก", "Klasik", "Класичний", "Cổ điển", "经典", "經典",
+    ),
+    "Modern": (
+        "Modern", "Moderní", "Modern", "Moderno", "Modernoa", "Moderne", "Modern", "Moderno", "モダン", "모던", "Modernus", "Modern",
+        "Nowoczesny", "Moderno", "Modern", "Новый", "Modern", "ทันสมัย", "Modern", "Новий", "Hiện đại", "新版", "新版",
+    ),
+    "Preview from current printer files": (
+        "Vista prèvia dels fitxers actuals de la impressora", "Náhled z aktuálních souborů tiskárny", "Vorschau aus aktuellen Druckerdateien", "Vista previa de los archivos actuales de la impresora", "Inprimagailuko uneko fitxategiaren aurrebista", "Aperçu du fichier actuellement sur l’imprimante", "Előnézet a nyomtató jelenlegi fájljaiból", "Anteprima dai file attuali della stampante", "現在のプリンターファイルのプレビュー", "현재 프린터 파일 미리 보기", "Dabartinio spausdintuvo failo peržiūra", "Voorbeeld van het huidige printerbestand",
+        "Podgląd z bieżących plików drukarki", "Prévia dos arquivos atuais da impressora", "Previzualizare din fișierele actuale ale imprimantei", "Эскиз из текущего каталога принтера", "Förhandsvisning från aktuella skrivarfiler", "ภาพตัวอย่างจากไฟล์ปัจจุบันของเครื่องพิมพ์", "Yazıcının mevcut dosyalarından önizleme", "Ескіз із поточного каталогу принтера", "Xem trước tệp hiện có trên máy in", "来自打印机当前文件的预览", "來自印表機目前檔案的預覽",
+    ),
+    "Match OrcaSlicer": (
+        "Com l’OrcaSlicer", "Podle OrcaSliceru", "Wie OrcaSlicer", "Como OrcaSlicer", "OrcaSlicer bezala", "Comme OrcaSlicer", "Az OrcaSlicer követése", "Come OrcaSlicer", "OrcaSlicer に合わせる", "OrcaSlicer와 동일", "Kaip „OrcaSlicer“", "Zoals OrcaSlicer",
+        "Jak w OrcaSlicer", "Como no OrcaSlicer", "Ca în OrcaSlicer", "Как в OrcaSlicer", "Som OrcaSlicer", "ตาม OrcaSlicer", "OrcaSlicer ile aynı", "Як в OrcaSlicer", "Theo OrcaSlicer", "跟随 OrcaSlicer", "跟隨 OrcaSlicer",
+    ),
     "Back": (
         "Enrere", "Zpět", "Zurück", "Atrás", "Atzera", "Retour", "Vissza", "Indietro", "戻る", "뒤로", "Atgal", "Terug",
         "Wstecz", "Voltar", "Înapoi", "Назад", "Tillbaka", "ย้อนกลับ", "Geri", "Назад", "Quay lại", "上一步", "上一步",
@@ -10865,6 +12540,165 @@ CORE_MESSAGES = {
 
 # Other locales use the English key for these less common messages.
 EXTENDED_MESSAGES = {
+    "Period": (
+        "Zeitraum", "Período", "Période", "Periodo", "期間", "기간", "Okres", "Período", "Период", "Період", "时段", "時段",
+    ),
+    "All time": (
+        "Gesamter Zeitraum", "Todo el período", "Tout l’historique", "Sempre", "全期間", "전체 기간", "Cały okres", "Todo o período", "За всё время", "За весь час", "全部时间", "全部時間",
+    ),
+    "7 days": (
+        "7 Tage", "7 días", "7 jours", "7 giorni", "7日間", "7일", "7 dni", "7 dias", "7 дней", "7 днів", "7 天", "7 天",
+    ),
+    "Date range": (
+        "Datumsbereich", "Intervalo de fechas", "Plage de dates", "Intervallo di date", "日付範囲", "날짜 범위", "Zakres dat", "Intervalo de datas", "Выбрать даты", "Вибрати дати", "指定日期", "指定日期",
+    ),
+    "From": (
+        "Von", "Desde", "Du", "Dal", "開始日", "시작일", "Od", "De", "С", "Від", "从", "從",
+    ),
+    "To": (
+        "Bis", "Hasta", "Au", "Al", "終了日", "종료일", "Do", "Até", "По", "До", "至", "至",
+    ),
+    "Export CSV": (
+        "CSV exportieren", "Exportar CSV", "Exporter en CSV", "Esporta CSV", "CSV を出力", "CSV 내보내기", "Eksportuj CSV", "Exportar CSV", "Скачать CSV", "Завантажити CSV", "导出 CSV", "匯出 CSV",
+    ),
+    "Previous addresses": (
+        "Frühere Adressen", "Direcciones anteriores", "Anciennes adresses", "Indirizzi precedenti", "以前のアドレス", "이전 주소", "Poprzednie adresy", "Endereços anteriores", "Прежние адреса", "Попередні адреси", "以前的地址", "先前的位址",
+    ),
+    "Recorded duration": (
+        "Mit Zeitangabe", "Con duración registrada", "Durée enregistrée", "Durata registrata", "時間の記録あり", "시간 기록 있음", "Z podanym czasem", "Com duração registrada", "Известна длительность", "Відома тривалість", "已记录时长", "已記錄時長",
+    ),
+    "Known outcomes": (
+        "Bekannte Ergebnisse", "Resultados conocidos", "Résultats connus", "Esiti noti", "結果判明", "결과 확인됨", "Znane wyniki", "Resultados conhecidos", "Известные итоги", "Відомі результати", "已知结果", "已知結果",
+    ),
+    "Save model previews": (
+        "Modellvorschauen speichern", "Guardar vistas previas", "Enregistrer les aperçus", "Salva anteprime modelli", "モデルのプレビューを保存", "모델 미리보기 저장", "Zapisuj podglądy modeli", "Salvar prévias dos modelos", "Сохранять превью моделей", "Зберігати ескізи моделей", "保存模型预览", "儲存模型預覽",
+    ),
+    "Saved preview": (
+        "Gespeicherte Vorschau", "Vista previa guardada", "Aperçu enregistré", "Anteprima salvata", "保存したプレビュー", "저장된 미리보기", "Zapisany podgląd", "Prévia salva", "Сохранённое превью", "Збережений ескіз", "已保存预览", "已儲存預覽",
+    ),
+    "Photo at completion": (
+        "Foto bei Druckende", "Foto al terminar", "Photo en fin d’impression", "Foto a fine stampa", "完了時の写真", "완료 시 사진", "Zdjęcie po wydruku", "Foto ao concluir", "Снимок по завершении", "Знімок після завершення", "完成时拍照", "完成時拍照",
+    ),
+    "Direct printer camera only": (
+        "Nur direkte Druckerkamera", "Solo cámara directa de la impresora", "Caméra directe de l’imprimante uniquement", "Solo fotocamera diretta della stampante", "プリンターの直接接続カメラのみ", "프린터 직결 카메라만", "Tylko bezpośrednia kamera drukarki", "Só câmera direta da impressora", "Только прямая камера принтера", "Лише пряма камера принтера", "仅限打印机直连摄像头", "僅限印表機直連攝影機",
+    ),
+    "Find in printer files": (
+        "In Druckerdateien suchen", "Buscar en la impresora", "Rechercher sur l’imprimante", "Cerca tra i file della stampante", "プリンターのファイルを検索", "프린터 파일에서 찾기", "Znajdź w plikach drukarki", "Buscar nos arquivos da impressora", "Найти в файлах принтера", "Знайти у файлах принтера", "在打印机文件中查找", "在印表機檔案中尋找",
+    ),
+    "Check the file before printing. Names can be reused.": (
+        "Datei vor dem Druck prüfen. Namen können mehrfach verwendet werden.", "Comprueba el archivo antes de imprimir. Puede haberse sustituido.", "Vérifiez le fichier avant impression. Il a pu être remplacé.", "Verifica il file prima di stampare. Potrebbe essere stato sostituito.", "同名の別ファイルの可能性があります。印刷前に確認してください。", "같은 이름의 다른 파일일 수 있습니다. 출력 전에 확인하세요.", "Sprawdź plik przed drukiem. Mógł zostać zastąpiony.", "Confira o arquivo antes de imprimir. Pode ter sido substituído.", "Проверьте файл перед печатью. Его могли заменить под тем же именем.", "Перевірте файл перед друком. Його могли замінити під тією ж назвою.", "同名文件可能已被替换，请在打印前确认。", "同名檔案可能已被替換，請在列印前確認。",
+    ),
+    "Job controls": (
+        "Drucksteuerung", "Controles del trabajo", "Commandes d’impression", "Controlli di stampa", "印刷操作", "작업 제어", "Sterowanie wydrukiem", "Controles de impressão", "Управление печатью", "Керування друком", "打印控制", "列印控制",
+    ),
+    "Printer files": (
+        "Druckerdateien", "Archivos de la impresora", "Fichiers de l’imprimante", "File stampante", "プリンターファイル", "프린터 파일", "Pliki drukarki", "Arquivos da impressora", "Файлы принтера", "Файли принтера", "打印机文件", "印表機檔案",
+    ),
+    "Device capabilities": (
+        "Gerätefunktionen", "Funciones del dispositivo", "Fonctions de l’appareil", "Funzioni del dispositivo", "デバイスの機能", "장치 기능", "Funkcje urządzenia", "Recursos do dispositivo", "Возможности устройства", "Можливості пристрою", "设备功能", "裝置功能",
+    ),
+    "Not reported": (
+        "Keine Angabe", "Sin datos", "Non indiqué", "Non segnalato", "報告なし", "정보 없음", "Brak danych", "Sem informação", "Нет данных", "Немає даних", "未报告", "未回報",
+    ),
+    "Not confirmed": (
+        "Nicht bestätigt", "Sin confirmar", "Non confirmé", "Non confermato", "未確認", "미확인", "Nie potwierdzono", "Não confirmado", "Не подтверждено", "Не підтверджено", "未确认", "未確認",
+    ),
+    "Not tested": (
+        "Nicht geprüft", "Sin comprobar", "Non testé", "Non verificato", "未テスト", "미검사", "Nie sprawdzono", "Não testado", "Не проверено", "Не перевірено", "未测试", "未測試",
+    ),
+    "Not supported": (
+        "Nicht unterstützt", "No compatible", "Non pris en charge", "Non supportato", "非対応", "지원 안 됨", "Nieobsługiwane", "Sem suporte", "Не поддерживается", "Не підтримується", "不支持", "不支援",
+    ),
+    "Export preferences": (
+        "Einstellungen exportieren", "Exportar preferencias", "Exporter les préférences", "Esporta preferenze", "設定を書き出す", "설정 내보내기", "Eksportuj ustawienia", "Exportar preferências", "Экспорт настроек", "Експорт налаштувань", "导出偏好设置", "匯出偏好設定",
+    ),
+    "No printer or camera credentials": (
+        "Ohne Drucker- und Kamerazugangsdaten", "Sin credenciales de impresora ni cámara", "Sans identifiants de caméra ou d’imprimante", "Senza credenziali della stampante o della fotocamera", "プリンターやカメラの認証情報を除く", "프린터 및 카메라 인증 정보 제외", "Bez danych logowania do drukarki i kamery", "Sem credenciais da impressora ou câmera", "Без данных подключения принтера и камеры", "Без даних підключення принтера й камери", "不包含打印机或摄像头凭据", "不包含印表機或攝影機憑證",
+    ),
+    "Restore printer page": (
+        "Druckerseite wiederherstellen", "Restaurar página de la impresora", "Rétablir la page de l’imprimante", "Ripristina pagina stampante", "プリンターページに戻す", "프린터 페이지 복원", "Przywróć stronę drukarki", "Restaurar página da impressora", "Вернуть штатную страницу", "Відновити сторінку принтера", "恢复打印机页面", "還原印表機頁面",
+    ),
+    "Return via Speed Dial → FlashForge Device Tab": (
+        "Zurück über Speed Dial → FlashForge Device Tab", "Vuelve desde Speed Dial → FlashForge Device Tab", "Revenir via Speed Dial → FlashForge Device Tab", "Torna tramite Speed Dial → FlashForge Device Tab", "Speed Dial → FlashForge Device Tab で戻る", "Speed Dial → FlashForge Device Tab으로 돌아가기", "Wróć przez Speed Dial → FlashForge Device Tab", "Volte pelo Speed Dial → FlashForge Device Tab", "Чтобы вернуться, откройте Speed Dial → FlashForge Device Tab", "Щоб повернутися, відкрийте Speed Dial → FlashForge Device Tab", "通过 Speed Dial → FlashForge Device Tab 返回", "透過 Speed Dial → FlashForge Device Tab 返回",
+    ),
+    "Check the first layer": (
+        "Erste Schicht prüfen", "Comprueba la primera capa", "Vérifiez la première couche", "Controlla il primo strato", "第1層を確認", "첫 레이어 확인", "Sprawdź pierwszą warstwę", "Verifique a primeira camada", "Проверьте первый слой", "Перевірте перший шар", "请检查首层", "請檢查首層",
+    ),
+    "Paused for 5 minutes": (
+        "Seit 5 Minuten pausiert", "En pausa desde hace 5 minutos", "En pause depuis 5 minutes", "In pausa da 5 minuti", "一時停止から5分経過", "일시 정지 5분 경과", "Pauza trwa 5 minut", "Em pausa há 5 minutos", "Печать на паузе 5 минут", "Друк на паузі 5 хвилин", "已暂停 5 分钟", "已暫停 5 分鐘",
+    ),
+    "Monitoring": (
+        "Überwachung", "Supervisión", "Suivi", "Monitoraggio", "モニター対象", "모니터링", "Monitorowanie", "Monitoramento", "Наблюдение", "Спостереження", "监控", "監控",
+    ),
+    "Monitoring resumed": (
+        "Überwachung fortgesetzt", "Supervisión reanudada", "Suivi repris", "Monitoraggio ripreso", "監視再開", "모니터링 재개", "Wznowiono monitorowanie", "Monitoramento retomado", "Опрос возобновлён", "Опитування відновлено", "已恢复监控", "已恢復監控",
+    ),
+    "OrcaSlicer destination": (
+        "OrcaSlicer-Ziel", "Destino de OrcaSlicer", "Destination OrcaSlicer", "Destinazione OrcaSlicer", "OrcaSlicer の送信先", "OrcaSlicer 전송 대상", "Cel wysyłki OrcaSlicer", "Destino do OrcaSlicer", "Отправка OrcaSlicer", "Надсилання OrcaSlicer", "OrcaSlicer 发送目标", "OrcaSlicer 傳送目標",
+    ),
+    "OrcaSlicer is sending a file": (
+        "OrcaSlicer sendet eine Datei", "OrcaSlicer está enviando un archivo", "OrcaSlicer envoie un fichier", "OrcaSlicer sta inviando un file", "OrcaSlicer でファイル送信中", "OrcaSlicer 파일 전송 중", "OrcaSlicer wysyła plik", "OrcaSlicer está enviando um arquivo", "OrcaSlicer передаёт файл", "OrcaSlicer передає файл", "OrcaSlicer 正在发送文件", "OrcaSlicer 正在傳送檔案",
+    ),
+    "Check the printer display": (
+        "Druckerdisplay prüfen", "Revisa la pantalla de la impresora", "Consultez l’écran de l’imprimante", "Controlla lo schermo della stampante", "プリンターの画面を確認", "프린터 화면 확인", "Sprawdź ekran drukarki", "Veja a tela da impressora", "Проверьте экран принтера", "Перевірте екран принтера", "请查看打印机屏幕", "請查看印表機螢幕",
+    ),
+    "Controller error": (
+        "Steuerungsfehler", "Error del controlador", "Erreur du contrôleur", "Errore del controller", "制御エラー", "컨트롤러 오류", "Błąd sterownika", "Erro do controlador", "Ошибка контроллера", "Помилка контролера", "控制器出错", "控制器錯誤",
+    ),
+    "Controller link": (
+        "Steuerungsverbindung", "Conexión al controlador", "Liaison du contrôleur", "Collegamento controller", "制御基板の通信", "컨트롤러 연결", "Połączenie sterownika", "Conexão do controlador", "Связь с контроллером", "Зв’язок із контролером", "控制器通信", "控制器通訊",
+    ),
+    "Bed heating": (
+        "Bettheizung", "Calentamiento de la cama", "Chauffe du plateau", "Riscaldamento piano", "ベッド加熱", "베드 가열", "Grzanie stołu", "Aquecimento da mesa", "Нагрев стола", "Нагрів столу", "热床加热", "熱床加熱",
+    ),
+    "Nozzle heating": (
+        "Düsenheizung", "Calentamiento de la boquilla", "Chauffe de la buse", "Riscaldamento ugello", "ノズル加熱", "노즐 가열", "Grzanie dyszy", "Aquecimento do bico", "Нагрев сопла", "Нагрів сопла", "喷嘴加热", "噴嘴加熱",
+    ),
+    "Nozzle sensor": (
+        "Düsensensor", "Sensor de boquilla", "Capteur de buse", "Sensore ugello", "ノズルセンサー", "노즐 센서", "Czujnik dyszy", "Sensor do bico", "Датчик сопла", "Датчик сопла", "喷嘴传感器", "噴嘴感測器",
+    ),
+    "Build plate missing": (
+        "Druckplatte fehlt", "Falta la placa", "Plateau absent", "Piastra assente", "プレート未検出", "플레이트 없음", "Brak płyty", "Placa ausente", "Пластина не обнаружена", "Пластину не виявлено", "未检测到打印板", "未偵測到列印板",
+    ),
+    "Camera unavailable": (
+        "Kamera nicht verfügbar", "Cámara no disponible", "Caméra indisponible", "Fotocamera non disponibile", "カメラ利用不可", "카메라 사용 불가", "Kamera niedostępna", "Câmera indisponível", "Камера недоступна", "Камера недоступна", "摄像头不可用", "攝影機無法使用",
+    ),
+    "Home X": (
+        "X-Referenzfahrt", "Origen X", "Origine X", "Origine X", "X 原点復帰", "X 원점 복귀", "Bazowanie X", "Origem X", "Парковка по X", "Паркування X", "X 轴归零", "X 軸歸零",
+    ),
+    "T1 pickup": (
+        "T1-Aufnahme", "Recogida de T1", "Prise de T1", "Aggancio T1", "T1 の取得", "T1 픽업", "Pobieranie T1", "Acoplamento T1", "Захват T1", "Захоплення T1", "拾取 T1", "拾取 T1",
+    ),
+    "USB read error": (
+        "USB-Lesefehler", "Error de lectura USB", "Erreur de lecture USB", "Errore lettura USB", "USB 読み取りエラー", "USB 읽기 오류", "Błąd odczytu USB", "Erro de leitura USB", "Ошибка чтения USB", "Помилка читання USB", "USB 读取错误", "USB 讀取錯誤",
+    ),
+    "Printer model mismatch": (
+        "Falsches Druckermodell", "Modelo de impresora incorrecto", "Modèle d’imprimante incorrect", "Modello stampante errato", "機種が不一致", "프린터 모델 불일치", "Niezgodny model drukarki", "Modelo de impressora incompatível", "Модель принтера не совпадает", "Модель принтера не збігається", "打印机型号不符", "印表機型號不符",
+    ),
+    "Printer not ready": (
+        "Drucker nicht bereit", "Impresora no preparada", "Imprimante non prête", "Stampante non pronta", "プリンター準備未完了", "프린터 준비 안 됨", "Drukarka niegotowa", "Impressora não pronta", "Принтер не готов", "Принтер не готовий", "打印机未就绪", "印表機未就緒",
+    ),
+    "30 days": (
+        "30 Tage", "30 días", "30 jours", "30 giorni", "30日間", "30일", "30 dni", "30 dias", "30 дней", "30 днів", "30 天", "30 天",
+    ),
+    "365 days": (
+        "365 Tage", "365 días", "365 jours", "365 giorni", "365日間", "365일", "365 dni", "365 dias", "365 дней", "365 днів", "365 天", "365 天",
+    ),
+    "Home Y": (
+        "Y-Referenzfahrt", "Origen Y", "Origine Y", "Origine Y", "Y 原点復帰", "Y 원점 복귀", "Bazowanie Y", "Origem Y", "Парковка по Y", "Паркування Y", "Y 轴归零", "Y 軸歸零",
+    ),
+    "Home Z": (
+        "Z-Referenzfahrt", "Origen Z", "Origine Z", "Origine Z", "Z 原点復帰", "Z 원점 복귀", "Bazowanie Z", "Origem Z", "Парковка по Z", "Паркування Z", "Z 轴归零", "Z 軸歸零",
+    ),
+    "T2 pickup": (
+        "T2-Aufnahme", "Recogida de T2", "Prise de T2", "Aggancio T2", "T2 の取得", "T2 픽업", "Pobieranie T2", "Acoplamento T2", "Захват T2", "Захоплення T2", "拾取 T2", "拾取 T2",
+    ),
+    "T3 pickup": (
+        "T3-Aufnahme", "Recogida de T3", "Prise de T3", "Aggancio T3", "T3 の取得", "T3 픽업", "Pobieranie T3", "Acoplamento T3", "Захват T3", "Захоплення T3", "拾取 T3", "拾取 T3",
+    ),
+    "T4 pickup": (
+        "T4-Aufnahme", "Recogida de T4", "Prise de T4", "Aggancio T4", "T4 の取得", "T4 픽업", "Pobieranie T4", "Acoplamento T4", "Захват T4", "Захоплення T4", "拾取 T4", "拾取 T4",
+    ),
     "Taller print job card": (
         "Höhere Druckauftragskarte", "Tarjeta de trabajo de impresión más alta",
         "Carte de tâche d’impression plus haute", "Scheda del lavoro di stampa più alta", "印刷ジョブカードを高くする",
@@ -11353,12 +13187,12 @@ EXTENDED_MESSAGES = {
     ),
     "Estimated material": (
         "Geschätztes Material", "Material estimado", "Matériel estimé", "Materiale stimato", "推定材料", "추정자료",
-        "Szacowany materiał", "Material estimado", "Расход материала", "Орієнтовний матеріал", "预计材料", "預計材料",
+        "Szacowany materiał", "Material estimado", "Оценка расхода", "Орієнтовний матеріал", "预计材料", "預計材料",
     ),
     "Estimated material: {weight}": (
         "Geschätztes Material: {weight}", "Material estimado: {weight}", "Matériel estimé : {weight}",
         "Materiale stimato: {weight}", "推定素材：{weight}", "추정자료 : {weight}", "Szacowany materiał: {weight}",
-        "Material estimado: {weight}", "Расход материала: {weight}", "Орієнтовний матеріал: {weight}", "预计材料：{weight}",
+        "Material estimado: {weight}", "Оценка расхода: {weight}", "Орієнтовний матеріал: {weight}", "预计材料：{weight}",
         "預計材料：{weight}",
     ),
     "Filament {number}": (

@@ -5,8 +5,11 @@ is left, check nozzle and bed temperatures, or open the printer camera.
 Switch between your local printers and review completed jobs after a restart.
 Printers with a working authenticated control API also offer pause, resume and cancel.
 
-**Version 1.14.5** checks the observed print job before sending commands, keeps
-the Home requirement across address changes, and lets you retry first-printer setup.
+**Version 1.16.0** shows where OrcaSlicer will send a plate when you watch a
+different printer. It also brings back your original Device page on request
+and lets you check what happened during a print, even after a connection loss.
+Choose Classic or Modern for all three views in **Settings → Appearance → Interface layout**.
+Classic remains the default. The former Camera focus choice carries over.
 
 [![Monitor with a print in progress](docs/orca-cloud/01-monitor.png)](docs/orca-cloud/01-monitor.png)
 
@@ -14,7 +17,8 @@ the Home requirement across address changes, and lets you retry first-printer se
 | --- | --- |
 | [![All printers with active, idle and disconnected rows](docs/orca-cloud/02-all-printers.png)](docs/orca-cloud/02-all-printers.png) | [![Print history with totals, durations and outcomes](docs/orca-cloud/03-history.png)](docs/orca-cloud/03-history.png) |
 
-The screenshots show the plugin running with demonstration data. Select an image for a closer look.
+The screenshots show the plugin with demonstration data and an illustrative camera frame.
+Select an image for a closer look.
 
 [Monitor settings for temperature plots and readings](docs/orca-cloud/06-monitor-settings.png)
 
@@ -51,7 +55,7 @@ unavailable, the panel stays open and commands are disabled until fresh readings
 - **Camera** — the printer's MJPEG stream, if the printer exposes one.
 - **Chamber light** — switch it from the Camera panel on authenticated Creator 5,
   Creator 5 Pro, and Adventurer 5M Pro printers that report its state.
-- **Printer files** — the on-printer file list with previews, up to three rows per page.
+- **Printer files** — the on-printer file list with previews, one to six rows per page.
   Select a file and choose **Print** to start it while the printer is idle.
   On an authenticated Adventurer 5M, **Upload file** saves prepared G-code or
   a sliced single-plate 3MF without starting a print. Newly detected files
@@ -60,8 +64,8 @@ unavailable, the panel stays open and commands are disabled until fresh readings
   printer and station are idle on supported AD5X and Creator 5 models.
 - **Print history** — jobs from all configured printers and archived printers
   with local history files. Filter by printer or open a printer's own history
-  from **Monitor**. Each record includes the start, end, duration and result.
-- **Several printers** — **All printers** shows one row per configured printer,
+  from **Monitor**. Open a file name to see captured events and available measurements.
+- **Several printers** — **All printers** shows every configured printer,
   including idle and disconnected printers. Search by printer or job and
   filter by status. See progress, the model preview and the live camera for
   active jobs. Control camera playback for the whole list. On a ready printer,
@@ -70,34 +74,128 @@ unavailable, the panel stays open and commands are disabled until fresh readings
   click; nothing is sent until you confirm.
 - **Printer card** — model, firmware, serial number, MAC, build volume and light
   when available.
-- **Totals** — jobs, print time and success rate from the local history.
-- **Save snapshot** — one camera frame, saved by the browser.
+- **Totals** — job count, recorded time and success rate for the visible selection.
+- **Save snapshot** — save a frame from a supported printer camera. External
+  MJPEG feeds support live viewing only.
 - **Host notifications** — “Print finished”, “Print cancelled”, “Printer error”
-  appear in the 3D view, so you notice without watching the tab.
-- **Settings** — **Appearance** offers theme and layout density. Open
+  appear in the 3D view, so you notice without watching the tab. Use the bell to
+  opt into first-layer, five-minute pause and attention reminders. The first-layer
+  reminder requires an observed transition from layer 1 to 2 on the same job.
+  On compatible hosts, select **Monitor** in a reminder to open the corresponding
+  printer in a window without changing the active sending profile.
+- **Settings** — **Appearance** offers interface layout, theme and density. Open
   **Monitor**, **All printers**, **Printer Files** or **Print History** directly
   for settings specific to that area. **Connection** holds printer addresses
   and credentials.
+
+## Choosing an interface layout
+
+**Classic** keeps the familiar dashboard. In **Monitor**, **Modern** gives a connected
+camera most of the available width. With no stream, the Camera button takes
+one row. Job progress, time left and readings stay together. The short
+temperature traces cover the last five minutes. Expand **Temperatures** for
+the full chart and range controls.
+
+**Printer Files** starts open. On supported printers, manual controls start
+open above the files when idle. While printing or paused, Modern folds
+and locks manual controls. Your previous choice returns when the job ends.
+Each layout remembers its own expanded sections on this device.
+
+In **All printers**, Modern puts each printer on a card with a large camera
+or model preview, progress, time left and compact readings. The status filters,
+search, camera settings and job actions work in both layouts.
+
+In **Print History**, Modern shows the model, duration and outcome together.
+When available during a job, the plugin saves the printer's estimate in grams
+for the entire file. This estimate can exceed actual use for a cancelled job.
+Older records without an estimate show a dash.
+
+Both layouts support **Light**, **Dark**, the system setting and **Match
+OrcaSlicer**. The latter uses the theme reported by the embedded browser
+and follows the system when that information is unavailable. Existing theme
+preferences are preserved.
+
+## Reading the history
+
+The plugin records jobs while OrcaSlicer is running. It keeps up to 500 records
+per address and the most recent 32 events per job. A short idle reading or a
+pause across a disconnect can belong to the same job when the printer, file,
+timer and layer readings agree. Uncertain endings stay unknown. Previously
+recorded jobs stay separate.
+
+- Filter by printer, file, result or start date. Choose the last 7, 30 or 365 days
+  or a custom local date range. **Export CSV** saves the filtered rows with UTC
+  timestamps, printer labels and file names. Review these before sharing.
+- Success rate uses completed jobs divided by all known outcomes, including
+  errors and cancellations. The summary shows the counts and lists unknown
+  outcomes separately. Total time adds the durations available in the selection,
+  including partial observations. A dash means no duration was reported.
+- Click a file name to see pauses, resumptions and connection changes.
+  **Find in printer files** opens a search on that printer. Check the file before
+  starting it, as names can be reused. Opening the search never starts a print.
+- After an address change, select the current printer and enable **Previous
+  addresses** to include matching records from retired addresses. This option
+  requires matching identifiers derived from a reported serial number. It does
+  not merge old records or change the address used for uploads.
+
+In **Settings → Print History**, **Save model previews** is on by default.
+The plugin tries to archive a unique matching model preview during a job.
+When no saved image exists, Modern can show a current catalog preview if the
+file name is unique. Replacing that file can change this fallback image.
+**Photo at completion** is off by default. It requires a directly accessible
+stream reported by the printer at its own address and an observed completion.
+Manually supplied external URLs and managed Creator streams are excluded.
+The capture time appears with the photo. The local image archive shares a
+64 MiB limit across printers and removes the oldest images first.
 
 ## Install
 
 1. Download `flashforge_device_tab.py` from the latest release.
 2. In OrcaSlicer open **Plugins → Install from file** and pick the file.
 3. Enable **FlashForge Device Tab**.
-4. Open the separate **FlashForge** tab.
-5. Open **Settings** in the monitor to configure your printer.
+4. With a FlashForge profile selected, open **Device** (also called **Printer**).
+   Without a FlashForge profile, use **Speed Dial → FlashForge Device Tab**.
+5. Add your first printer in the setup wizard. If you choose a separate
+   **FlashForge** tab, restart OrcaSlicer to open it.
 
-[![Connect a printer in two steps: open Settings, enter the printer details and save](docs/orca-cloud/05-connect-printer.png)](docs/orca-cloud/05-connect-printer.png)
+[![Printer connection settings with a sample address](docs/orca-cloud/05-connect-printer.png)](docs/orca-cloud/05-connect-printer.png)
 
 OrcaSlicer 2.5.0 or newer, Windows x64. The plugin needs no extra software: no
 Node, no Docker, no Raspberry Pi, no second application.
 
-**Open Printer Interface in Browser** opens the printer's own web page in the
-system browser and keeps the monitor open in OrcaSlicer. If an earlier release
-left the Device tab on a connection error, the plugin restores the monitor
-when it loads for the configured FlashForge profile.
+## Returning to the original Device page
+
+With the active FlashForge profile open in **Device**, choose **Settings →
+Monitor → Restore printer page** and confirm. Do this before disabling the
+plugin if you want to keep the printer's page. The plugin remembers the choice
+for that profile and address. The original page can still show a connection
+error on printers without a web interface. Use **Speed Dial → FlashForge Device Tab**
+to reopen the monitor, even from an error page. The separate browser link keeps
+the monitor open in OrcaSlicer.
+
+Switching the monitored printer leaves the existing OrcaSlicer destination
+unchanged. If they differ, the banner shows both. Check the profile before
+sending when the destination is unconfirmed. Printer file actions apply to the
+printer selected in the monitor. During an OrcaSlicer transfer the plugin pauses
+printer reads. “Monitoring resumed” only confirms that polling can continue.
+Check the printer catalog for the uploaded file and the job card for a print start.
 
 ## Settings
+
+**Appearance → Export preferences** saves layout, camera display preferences,
+tab placement and notification choices as JSON. It excludes connection details,
+camera URLs and history. It is a reference file for reconfiguration.
+
+The monitor's connection report shows available readings, controls, light and
+camera information. A reported camera URL alone cannot confirm video playback.
+Review the report before copying it. It omits network addresses, CheckCodes,
+serial numbers and personal file and printer names. If the local port is busy,
+check plugin diagnostics in OrcaSlicer and close any duplicate instance.
+
+Short descriptions cover selected codes in the FlashForge lists for
+[Adventurer 5M and 5M Pro](https://flashforge.jp/faq/adventurer5m-error-code-list-2/)
+and [Creator 5 series](https://wiki.flashforge.com/en/creator-series/creator-5-series/error_code_creator_5).
+For other codes, consult the printer display.
 
 The plugin includes 24 interface languages and follows OrcaSlicer by default.
 Full translations are available in Simplified and Traditional Chinese, French,
@@ -191,6 +289,10 @@ port 8899 first. When that fails and the serial number and CheckCode are set,
 it checks the HTTP API on port 8898 and keeps using it after a successful
 status read. Creator cameras use a separate MJPEG stream on port 8080.
 
+The first-run wizard can fill an empty FlashForge host in a profile showing
+the setup page. Editing the monitored printers leaves an existing native
+print destination unchanged. To change it, edit the printer profile in OrcaSlicer.
+
 ## Security
 
 - Manual commands require a fresh idle-state check on the selected printer.
@@ -198,8 +300,8 @@ status read. Creator cameras use a separate MJPEG stream on port 8080.
   the printer's TCP control session. The shutdown timer appears on supported
   HTTP models when the firmware reports the setting. Manual controls have been
   tested against simulated printers. Physical verification is pending.
-- Reads **only its own configuration** from OrcaSlicer; printer profiles are
-  never read for credentials.
+- Reads the active profile to identify the destination and preserve the original
+  Device URL. Connection credentials come from the plugin's own settings.
 - Talks to the local network: the printers you configure, nothing else.
 - Serves one page on `127.0.0.1`, checks `Host`, `Origin` and `Sec-Fetch-Site`,
   refuses framing from other origins and sends `no-store`.
@@ -210,9 +312,12 @@ status read. Creator cameras use a separate MJPEG stream on port 8080.
 
 ```powershell
 python -m unittest discover -s tests
-node --test tests/panel-regressions.test.cjs
+node --test tests/panel-regressions.test.cjs tests/ux-fixes.test.cjs
+node tests/fleet-upload-browser.cjs
+node tests/camera-browser.cjs
 ```
 
+The two browser scripts require Playwright and Chrome.
 The tests use an Adventurer fixture with both transports and a Creator fixture
 with HTTP only. They exercise status, files, thumbnails, job controls, LAN mode
 and credential errors, history, settings and the Device page bridge.
@@ -222,6 +327,8 @@ With Chrome installed and the Playwright Node package available, run
 It starts its own local printer simulator, compares the saved JPEG with the
 displayed frame and checks the camera commands across closing and reopening
 the browser tab.
+Run `node tests/fleet-upload-browser.cjs` to verify that switching printers
+keeps the catalog, dialog and upload request on the same simulated device.
 
 ## Releasing
 
@@ -230,7 +337,8 @@ the browser tab.
    `python tools/build_release.py flashforge_device_tab.py dist/flashforge_device_tab.py`.
    Commit, tag `vX.Y.Z`, and push the tag.
 3. Publish a GitHub release for the tag with the compact asset. `.github/workflows/publish-orcacloud.yml`
-   uploads the plugin to the OrcaSlicer catalogue through GitHub OIDC — the tag
+   checks the compact build with Python, Node and Chrome before uploading
+   the plugin to the OrcaSlicer catalogue through GitHub OIDC. The tag
    becomes the published version and the release notes become the changelog.
    The workflow also updates the catalogue description and screenshots from
    [docs/orca-cloud.md](docs/orca-cloud.md).
