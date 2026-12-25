@@ -114,19 +114,19 @@ test('motor release keeps the jog buttons disabled while Home is pending', () =>
   assert.equal(nodes.manualHomeNotice.textContent, 'Ready to move');
 });
 
-test('AD5X jog displays the warning when the position could not be checked', async () => {
+test('AD5X jog displays the blocked reason when the position is unavailable', async () => {
   const nodes = Object.fromEntries(['calibrationStatus','calibrationProgress','calibrationMessage','manualPanel','manualActivity','manualState','manualHomeNotice','manualResult','manualBody','manualTimer','zPart','xyPosition','zPosition'].map(id=>[id,{}]));
   nodes.manualTimer.dataset = {};
   nodes.jogStep = {querySelector:()=>({value:'1'})};
   nodes.manualBody.querySelectorAll = () => [];
   const context = panelContext({el:id=>nodes[id], endpoint:path=>path, updateStatus:async()=>{},
     setTimeout(){}, clearTimeout(){},
-    postLocal:async()=>({state:'Printer accepted the command. Axis limits could not be checked.'}),
+    postLocal:async()=>{ throw Object.assign(Error('Axis position unavailable. Manual move blocked because travel limits cannot be checked.'), {code:'position_unavailable'}); },
   });
   vm.runInContext(section('let manual =', 'manualBody.onclick'), context);
   vm.runInContext("manual = {groups:['motion'], allowed:['x+1'], tcpMotion:false}", context);
   await context.sendManual('x+1');
-  assert.match(nodes.manualActivity.textContent, /Axis limits could not be checked/);
+  assert.equal(nodes.manualActivity.textContent, 'Axis position unavailable. Manual move blocked because travel limits cannot be checked.');
 });
 
 function section(from, until) {
@@ -188,7 +188,7 @@ test('temperature axes can focus on separate heater values and exclude hidden ta
   const samples = [{nozzle:218,bed:59,bedTarget:100}, {nozzle:221,bed:61,bedTarget:100}];
   const nozzle = [{field:'nozzle'}], bed = [{field:'bed'}];
   const axis = (series, separate) => JSON.parse(JSON.stringify(context.temperatureAxis(samples, series, separate)));
-  assert.deepEqual(axis([...nozzle,...bed], false), {min:0,max:250,steps:4});
+  assert.deepEqual(axis([...nozzle,...bed], false), {min:0,max:250,steps:5});
   assert.deepEqual(axis(nozzle, true), {min:215,max:225,steps:2});
   assert.deepEqual(axis(bed, true), {min:55,max:65,steps:2});
   assert.deepEqual(axis([{field:'missing'}], true), {min:0,max:100,steps:4});
@@ -384,4 +384,48 @@ test('catalog page field jumps directly and clamps out-of-range page numbers', (
     nodes.pageJump.onsubmit({preventDefault(){}});
     assert.equal(vm.runInContext('page',context),expected);
   }
+});
+
+test('bed dialog validates bounds, isolates off action, and blocks switched printer', async () => {
+  const ids = ['bedSetButton','bedTempDialog','bedTempPrinter','bedTempCurrent','bedPresets','bedTempInput',
+    'bedTempStatus','applyBedTemp','bedTempOff','dismissBedTemp','bedTempForm'];
+  const nodes = Object.fromEntries(ids.map(id => [id, {}]));
+  nodes.bedPresets.replaceChildren = () => {};
+  nodes.bedTempDialog.showModal = () => { nodes.bedTempDialog.open = true; };
+  nodes.bedTempDialog.close = () => { nodes.bedTempDialog.open = false; };
+  const requests = [];
+  const context = panelContext({
+    document:{createElement:()=>({})},
+    el:id=>nodes[id], celsius:v=>v + ' °C', endpoint:()=>new URL('http://localhost/action'),
+    fleetPrinters:[{current:true, host:'192.0.2.10', name:'5M', serialSuffix:'AAA111'}],
+    lastBedControl:{maxTemp:100, minTemp:30, canHeat:true, canOff:true, reason:''},
+    lastStatusSerial:'SN-AAA111', lastBedActual:25, lastBedTarget:0, bedPending:false,
+    bedDialogHost:'192.0.2.10', bedDialogSerial:'SN-AAA111',
+    currentPrinterIdentity:()=>'5M (192.0.2.10 · SN …AAA111)',
+    updateBedButton(){}, updateStatus:async()=>{},
+    postLocal:async(_route, url, payload)=>{ requests.push([url.searchParams.get('printer'), payload]); return {state:'Printer confirmed the bed target.', outcome:'confirmed'}; },
+  });
+  vm.runInContext(section('let bedDialogHost =', "el('quickLight').onclick"), context);
+  context.openBedDialog();
+  await context.submitBedTemperature(101);
+  assert.equal(requests.length, 0);
+  assert.match(nodes.bedTempStatus.textContent, /30.*100/);
+  await context.submitBedTemperature(0);
+  assert.deepEqual(JSON.parse(JSON.stringify(requests[0])), ['192.0.2.10', {action:'bed/0', serial:'SN-AAA111'}]);
+  assert.equal(nodes.bedTempDialog.open, false);
+  context.fleetPrinters = [{current:true, host:'192.0.2.20', name:'5M', serialSuffix:'BBB222'}];
+  await context.submitBedTemperature(60);
+  assert.equal(requests.length, 1);
+  assert.match(nodes.bedTempStatus.textContent, /selected printer changed/);
+});
+
+test('repeat print dialog blocks confirmation when a required filament slot is unmatched', () => {
+  const nodes = {printSlotHint:{}, confirmPrint:{}, printSlots:{
+    querySelectorAll:()=>[{required:true, value:'', options:[{value:''}]}],
+  }};
+  const context = panelContext({el:id=>nodes[id], printOptions:{family:'creator'}, sourceToken:'tok'});
+  vm.runInContext(section('function syncPrintConfirmState', 'function renderPrintSlots'), context);
+  context.syncPrintConfirmState();
+  assert.equal(nodes.confirmPrint.disabled, true);
+  assert.match(nodes.printSlotHint.textContent, /No loaded slot matches/);
 });

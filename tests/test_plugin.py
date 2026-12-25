@@ -1020,7 +1020,8 @@ class ServerTests(unittest.TestCase):
                                       body=json.dumps({"action": "manual/x+1"}))
         self.assertEqual(status, 409)
         self.assertEqual(json.loads(body), {"code": "travel_limit",
-                                            "error": "X move exceeds the axis travel limits (-110 to 110 mm)."})
+                                            "error": "X move exceeds the axis travel limits (-110 to 110 mm).",
+                                            "outcome": "blocked"})
 
     def test_telemetry_has_stats(self):
         status, body, _ = request(plugin.WEB_PORT, self.url("telemetry"))
@@ -1879,7 +1880,7 @@ class CreatorHTTPTests(unittest.TestCase):
             ("timer60", "delayClose_cmd", {"automaticShutdown": "open", "shutdownAfterTime": 60}),
             ("clear", "errorCodeCtrl_cmd", {"action": "clearErrorCode", "errorCode": "E0048"}),
         ):
-            with self.subTest(key=key):
+            with self.subTest(key=key), patch.object(plugin, "ad5x_axis_position", return_value=110):
                 if key == "clear":
                     self.detail["errorCode"] = "E0048"
                 self.calls.clear()
@@ -1889,7 +1890,7 @@ class CreatorHTTPTests(unittest.TestCase):
                 if key in ("timer60", "clear"):
                     self.assertNotIn("not confirmed", result)
                 if cmd == "moveCtrl_cmd":
-                    self.assertIn("Axis limits could not be checked", result)
+                    self.assertEqual(result, "Printer accepted the command.")
 
     def test_ad5x_checks_travel_before_http_jog_when_position_is_available(self):
         self.detail.update(pid="0026", model="AD5X", status="ready", moveCtrl=1, measure="220x220x220")

@@ -69,6 +69,11 @@ READ_TOTAL = 30.0
 
 POLL_INTERVAL = 5
 IDLE_POLL_INTERVAL = 15
+POLL_BACKOFF_MAX = 60
+MAX_READING_AGE = 30
+BED_MIN_TEMP = 30
+# Conservative UI/handler limits pending independent firmware verification per model.
+BED_MAX_TEMP = {"5m": 100, "ad5x": 100, "creator": 110}
 HISTORY_LIMIT = 500
 HISTORY_DAYS = (0, 30, 90, 365)
 HISTORY_CHECKPOINT = 30
@@ -206,6 +211,7 @@ MONITOR_JOB_CONTENT = JOB_CARD_CONTENT.substitute(
           </div>''',
     actions='<button class="jobs-link" id="reprintJob" type="button" data-icon="refresh" hidden disabled>{{t:Print again}}</button>',
     extra='''<p class="jobs-meta" id="timeHint" hidden></p>
+          <p class="jobs-meta" id="jobControlHint" role="status" hidden></p>
           <p class="jobs-meta" id="actionStatus" role="status" hidden></p>''',
     print_buttons='''<button id="pausePrint" type="button" data-icon="pause" hidden>{{t:Pause}}</button>
             <button id="resumePrint" type="button" data-icon="play" hidden>{{t:Resume}}</button>
@@ -1279,6 +1285,19 @@ SOFTWARE.
 #settingsHistory .caption,#settingsMonitor .caption,#settingsAppearance .caption {grid-column:1/-1;overflow-wrap:anywhere}
 #notifyForm label {display:flex;gap:9px;align-items:center}
 #notifyForm input {width:auto;accent-color:var(--blue)}
+.temp-trigger {display:inline-flex;align-items:baseline;gap:4px;padding:1px 5px;border:1px solid transparent;border-radius:6px;background:none;color:inherit;font:inherit;cursor:pointer}
+.temp-trigger:enabled:hover,.temp-trigger:enabled:focus-visible {border-color:var(--line);background:var(--bg)}
+.temp-trigger:disabled {cursor:default;opacity:1}
+.bed-presets {display:flex;flex-wrap:wrap;gap:6px}
+.bed-presets button {flex:1 1 60px;min-height:32px}
+.bed-actions {justify-content:flex-end;flex-wrap:wrap}
+#bedTempOff {margin-inline-end:auto}
+#bedTempStatus:empty,#jobControlHint:empty {display:none}
+#jobControlHint {color:var(--muted)}
+.camera-state-banner {position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px;text-align:center;font-size:13px;color:var(--muted);background:var(--panel)}
+.camera-state-banner[hidden] {display:none}
+#printSlotHint {color:var(--warn);font-size:13px;margin:4px 0 0}
+#printSlotHint:empty {display:none}
 #historyControlsMore [hidden] {display:none}
 @media(max-width:600px){#historyControlsMore {width:100%} #historyControlsMore select {flex:1}}
 </style>
@@ -1295,6 +1314,7 @@ SOFTWARE.
   <div class="row" id="recovery" hidden>
     <span id="recoveryStatus" role="status"></span>
     <button id="retryReadings" type="button" data-icon="refresh">{{t:Refresh}}</button>
+    <button id="recoveryDiagnose" type="button" data-icon="find">{{t:Check connection}}</button>
     <a id="returnToProfile" hidden>{{t:Open printer}}</a>
   </div>
 
@@ -1371,6 +1391,10 @@ SOFTWARE.
       <figure class="jobs-camera" id="camera" hidden>
         <div class="jobs-media-frame">
           <img id="cameraImage" data-stream alt="{{t:Printer camera feed}}" referrerpolicy="no-referrer" hidden>
+          <div class="camera-state-banner" id="cameraBanner" hidden>
+            <span id="cameraBannerText" role="status"></span>
+            <button id="cameraReconnect" type="button" data-icon="refresh">{{t:Reconnect camera}}</button>
+          </div>
           <div class="jobs-camera-tools">
             <button id="cameraExpand" type="button" aria-label="{{t:Enlarge camera}}" title="{{t:Enlarge camera}}">''' + CAMERA_EXPAND_ICON + r'''</button>
             <button id="cameraSnapshot" type="button" data-icon="camera" aria-label="{{t:Save snapshot}}" title="{{t:Save snapshot}}" hidden></button>
@@ -1393,7 +1417,7 @@ SOFTWARE.
           </dd></div>
           <div class="readout" id="bedReading"><dt id="bedLabel">{{t:Bed}}</dt><dd>
             <button type="button" class="reading-trend-button" aria-labelledby="chart-title bedLabel" aria-controls="temperaturesPanel" aria-expanded="false" title="{{t:Temperatures}}"><canvas class="reading-trend" id="bedTrend" width="300" height="52" aria-hidden="true"></canvas></button>
-            <strong id="bed">—</strong> <span class="muted" id="bedTarget"></span>
+            <button type="button" class="temp-trigger" id="bedSetButton" aria-haspopup="dialog" title="{{t:Set bed temperature}}" disabled><strong id="bed">—</strong> <span class="muted" id="bedTarget"></span></button>
           </dd></div>
 
           <div class="readout" id="chamberReading" hidden><dt>{{t:Chamber}}</dt><dd id="chamber"></dd></div>
@@ -1773,8 +1797,21 @@ SOFTWARE.
 <button id="useSavedSource" type="button" data-icon="link" hidden>{{t:Use linked materials}}</button>
 <p class="caption" id="sourceStatus" role="status"></p></div>
 <label id="levelOption"><input id="printLevel" type="checkbox"> {{t:Level bed before printing}}</label>
-<div id="printSlots"></div><p id="printError" role="status"></p>
+<div id="printSlots"></div><p id="printSlotHint" role="status" hidden></p><p id="printError" role="status"></p>
 <div class="row"><button type="button" id="dismissPrint">{{t:Cancel}}</button><button type="submit" id="confirmPrint" data-icon="print">{{t:Print}}</button></div>
+</form></dialog>
+<dialog class="settings" id="bedTempDialog" aria-labelledby="bedTempTitle"><form id="bedTempForm" class="tool-body" novalidate>
+<h2 id="bedTempTitle">{{t:Bed temperature}}</h2>
+<p id="bedTempPrinter" class="muted"></p>
+<p id="bedTempCurrent" class="caption"></p>
+<div class="bed-presets" id="bedPresets" role="group" aria-label="{{t:Presets}}"></div>
+<label for="bedTempInput">{{t:Target temperature (°C)}} <input id="bedTempInput" type="number" inputmode="numeric" min="30" max="100" step="1"></label>
+<p id="bedTempStatus" role="status"></p>
+<div class="row bed-actions">
+  <button type="button" id="bedTempOff">{{t:Turn off}}</button>
+  <button type="button" id="dismissBedTemp">{{t:Cancel}}</button>
+  <button type="submit" id="applyBedTemp" data-icon="check">{{t:Apply}}</button>
+</div>
 </form></dialog>
 <dialog class="settings" id="slotDialog" aria-labelledby="slotTitle"><form id="slotForm" class="tool-body">
 <h2 id="slotTitle">{{t:Edit slot}}</h2>
@@ -2002,6 +2039,82 @@ function updateLight(light) {
   quick.title = button.textContent;
   quick.setAttribute('aria-pressed',String(lightState === true));
 }
+let bedDialogHost = '', bedDialogSerial = '';
+function openBedDialog() {
+  if (!lastBedControl) return;
+  const current = fleetPrinters.find(item => item.current);
+  bedDialogHost = current?.host || '';
+  bedDialogSerial = lastStatusSerial;
+  el('bedTempPrinter').textContent = currentPrinterIdentity();
+  const actual = Number.isFinite(lastBedActual) ? celsius(lastBedActual) : '—';
+  const target = Number.isFinite(lastBedTarget) ? celsius(lastBedTarget) : '—';
+  el('bedTempCurrent').textContent = t("Bed") + ': ' + actual + ' / ' + target;
+  const maxTemp = lastBedControl.maxTemp, minTemp = lastBedControl.minTemp || 30;
+  const input = el('bedTempInput');
+  input.min = String(minTemp);
+  input.max = String(maxTemp);
+  input.value = Number.isFinite(lastBedTarget) && lastBedTarget >= minTemp ? String(Math.min(maxTemp, Math.round(lastBedTarget))) : String(Math.min(60, maxTemp));
+  const presets = el('bedPresets');
+  presets.replaceChildren(...[45, 60, 80, 100, 110].filter(temp => temp <= maxTemp).map(temp => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = temp + ' °C';
+    btn.disabled = !lastBedControl.canHeat;
+    btn.onclick = () => { input.value = String(temp); };
+    return btn;
+  }));
+  input.disabled = !lastBedControl.canHeat;
+  el('applyBedTemp').disabled = !lastBedControl.canHeat;
+  el('bedTempOff').disabled = !lastBedControl.canOff;
+  el('bedTempStatus').textContent = lastBedControl.canHeat ? ''
+    : lastBedControl.reason === 'error' ? t("Clear the printer error before heating the bed.")
+    : t("Printer must be idle to change the bed temperature.");
+  el('bedTempDialog').showModal();
+}
+async function submitBedTemperature(value) {
+  if (bedPending) return;
+  const current = fleetPrinters.find(item => item.current)?.host || '';
+  if ((bedDialogHost && current && current !== bedDialogHost) || (bedDialogSerial && lastStatusSerial && lastStatusSerial !== bedDialogSerial)) {
+    el('bedTempStatus').textContent = t("The selected printer changed. Refresh its status and try again.");
+    return;
+  }
+  const maxTemp = lastBedControl?.maxTemp ?? 100;
+  const minTemp = lastBedControl?.minTemp ?? 30;
+  if (value !== 0 && (!Number.isInteger(value) || value < minTemp || value > maxTemp)) {
+    el('bedTempStatus').textContent = t("Enter a temperature between {min} and {max} °C.", {min:minTemp, max:maxTemp});
+    return;
+  }
+  bedPending = true;
+  el('applyBedTemp').disabled = el('bedTempOff').disabled = el('dismissBedTemp').disabled = true;
+  el('bedTempStatus').textContent = t("Sending…");
+  updateBedButton();
+  try {
+    const payload = {action:'bed/' + value};
+    if (bedDialogSerial) payload.serial = bedDialogSerial;
+    const url = endpoint('/action');
+    if (bedDialogHost) url.searchParams.set('printer', bedDialogHost);
+    const data = await postLocal('action', url, payload, 20000);
+    el('bedTempStatus').textContent = t(data.state);
+    await updateStatus();
+    if (data.outcome === 'confirmed') el('bedTempDialog').close();
+  } catch (error) {
+    el('bedTempStatus').textContent = error.message || t("Command result unavailable.");
+  } finally {
+    bedPending = false;
+    el('dismissBedTemp').disabled = false;
+    el('applyBedTemp').disabled = !lastBedControl?.canHeat;
+    el('bedTempOff').disabled = !lastBedControl?.canOff;
+    updateBedButton();
+  }
+}
+if (el('bedSetButton')) el('bedSetButton').onclick = openBedDialog;
+if (el('dismissBedTemp')) el('dismissBedTemp').onclick = () => el('bedTempDialog').close();
+if (el('bedTempOff')) el('bedTempOff').onclick = () => submitBedTemperature(0);
+if (el('bedTempForm')) el('bedTempForm').onsubmit = event => {
+  event.preventDefault();
+  const raw = el('bedTempInput').value.trim();
+  submitBedTemperature(/^\d+$/.test(raw) ? Number(raw) : NaN);
+};
 el('quickLight').onclick = () => el('cameraLight').click();
 el('cameraLight').onclick = async () => {
   if (lightState === null || lightPending) return;
@@ -2026,6 +2139,7 @@ function updateAge() {
   freshness.title = age == null ? t("Waiting for readings") : t("Last reading: {seconds} s ago", {seconds:age});
   freshness.textContent = display.monitorLayout === 'camera' && age != null
     ? readingTime.format(-age,'second') : freshness.title;
+  if (typeof updateBedButton === 'function') updateBedButton();
   if (age > maxReadingAge && !connectionFailure) {
     el('status').textContent = t("Readings delayed");
     setReadingsSummary(t("Readings delayed"));
@@ -2077,7 +2191,7 @@ const imageRequests = new Map();
 async function getJson(path) {
   const response = await fetch(endpoint(path), {cache: 'no-store', signal: AbortSignal.timeout(12000)});
   const data = await response.json();
-  if (!response.ok) throw Object.assign(Error(data.error || t("No response")), {status: response.status});
+  if (!response.ok) throw Object.assign(Error(data.error || t("No response")), {status: response.status, errorKind: data.errorKind || ''});
   return data;
 }
 
@@ -2205,7 +2319,12 @@ function temperatureAxis(samples, series, separate) {
     low = Math.min(low, sample[field]);
     high = Math.max(high, sample[field]);
   }
-  if (!separate || !Number.isFinite(high)) return {min:0, max:Math.max(100, Math.ceil(high / 50) * 50), steps:4};
+  if (!separate || !Number.isFinite(high)) {
+    const max = Math.max(100, Math.ceil(high / 50) * 50);
+    const step = max <= 100 ? 25 : max <= 300 ? 50 : 100;
+    const roundedMax = Math.ceil(max / step) * step;
+    return {min:0, max:roundedMax, steps:roundedMax / step};
+  }
   const step = Math.max(5, Math.ceil((high - low) / 20) * 5);
   const paddedMin = Math.floor((low - step / 2) / step) * step;
   const min = low >= 0 ? Math.max(0, paddedMin) : paddedMin;
@@ -2338,6 +2457,11 @@ for (const canvas of [chart, chartBed]) {
   canvas.onpointerleave = event => {if (event.pointerType !== 'touch') el('chartSample').textContent = '';};
 }
 let nativeToken = '';
+function formatPrinterIdentity(item) {
+  if (!item) return '';
+  const id = item.serialSuffix ? item.host + ' · SN …' + item.serialSuffix : item.host;
+  return item.name && item.name !== item.host ? item.name + ' (' + id + ')' : id;
+}
 function updateDestination(data) {
   const notice = el('deviceNotice'), profile = data.profile || {};
   const current = fleetPrinters.find(p=>p.current);
@@ -2347,9 +2471,8 @@ function updateDestination(data) {
   el('restorePage').hidden = el('restoreHint').hidden = !nativeToken;
   el('restorePage').disabled = data.transfer === 'sending';
   if (view === 'monitor' && current && profile.host !== current.host && (data.profile || fleetPrinters.length > 1)) {
-    const pretty = p=>p.name && p.name !== p.host ? p.name + ' (' + p.host + ')' : p.host;
-    lines.push(t("Monitoring") + ' · ' + pretty(current),
-      t("OrcaSlicer destination") + ' · ' + (recipient ? pretty(recipient) : profile.host || t("Not confirmed")));
+    lines.push(t("Monitoring") + ' · ' + formatPrinterIdentity(current),
+      t("OrcaSlicer destination") + ' · ' + (recipient ? formatPrinterIdentity(recipient) : profile.host || t("Not confirmed")));
   }
   notice.toggleAttribute('data-transfer',!lines.length);
   if (data.transfer) lines.push(data.transfer === 'sending' ? t("OrcaSlicer is sending a file") : t("Monitoring resumed"));
@@ -2812,14 +2935,28 @@ function updateSnapshotButton() {
   const reported = !managedCamera && directCameraSource && directCameraSource === reportedCameraSource;
   el('cameraSnapshot').hidden = cameraImage.hidden || !(cameraFrame || reported);
 }
+let cameraPhase = 'idle';
+function setCameraBanner(phase, message = '') {
+  cameraPhase = phase;
+  const banner = el('cameraBanner'), text = el('cameraBannerText'), reconnect = el('cameraReconnect');
+  if (!banner || !text || !reconnect) return;
+  const showBanner = phase === 'connecting' || phase === 'no_frame' || phase === 'disconnected';
+  banner.hidden = !showBanner;
+  if (showBanner) {
+    text.textContent = message;
+    reconnect.hidden = phase === 'connecting';
+    el('camera').hidden = false;
+  }
+}
 function showMonitorCameraFrame(visible) {
-  el('camera').hidden = !visible;
+  el('camera').hidden = !visible && cameraPhase !== 'connecting' && cameraPhase !== 'no_frame' && cameraPhase !== 'disconnected';
   cameraImage.hidden = !visible;
+  if (visible) setCameraBanner('streaming');
   updateSnapshotButton();
   if (!visible) el('snapshotError').textContent = '';
 }
 
-function stopCamera(message = '', suspend = false) {
+function stopCamera(message = '', suspend = false, phase = 'idle') {
   resumePrintCamera = suspend && Boolean(cameraSession);
   if (!suspend) {
     if (managedCamera) rememberCamera(false);
@@ -2833,6 +2970,7 @@ function stopCamera(message = '', suspend = false) {
   cameraImage.removeAttribute('src');
   if (frameUrl) URL.revokeObjectURL(frameUrl);
   frameUrl = '';
+  setCameraBanner(suspend || !message ? 'idle' : phase, message);
   showMonitorCameraFrame(false);
   showCameraConnection(false);
   cameraStatus.textContent = message;
@@ -2906,8 +3044,15 @@ async function startManagedCamera() {
   cameraSession = session;
   rememberCamera(!cameraOnPrint.checked);
   showCameraConnection(true);
-  cameraStatus.textContent = t("Opening Creator 5 Pro camera…");
-  const frameTimeout = () => stopCamera(t("No camera frame received. Connect to try again."));
+  const waitingMessage = statusAvailable
+    ? t("Printer online, waiting for first camera frame…") : t("Opening Creator 5 Pro camera…");
+  cameraStatus.textContent = waitingMessage;
+  setCameraBanner('connecting', waitingMessage);
+  const frameTimeout = () => {
+    const hadFrame = Boolean(cameraFrame);
+    stopCamera(hadFrame ? t("Camera stream disconnected.") : t("Printer online, no camera frame yet."),
+      false, hadFrame ? 'disconnected' : 'no_frame');
+  };
   cameraTimeout = setTimeout(frameTimeout, 20000);
   try {
     await readCameraFrames(endpoint('/camera-stream'), session, (blob, url) => {
@@ -2922,7 +3067,10 @@ async function startManagedCamera() {
       cameraTimeout = setTimeout(frameTimeout, 10000);
     });
   } catch (error) {
-    if (cameraSession === session) stopCamera(error.message || t("Could not open the camera."));
+    if (cameraSession === session) {
+      const hadFrame = Boolean(cameraFrame);
+      stopCamera(error.message || t("Camera stream disconnected."), false, hadFrame ? 'disconnected' : 'no_frame');
+    }
   }
 }
 function syncCameraView() {
@@ -2942,11 +3090,17 @@ function syncCameraView() {
     startDirectCamera();
   }
 }
+let lastDirectCameraUrl = '';
 function startDirectCamera() {
+  lastDirectCameraUrl = directCameraSource;
   cameraImage.src = directCameraSource;
   showCameraConnection(true);
-  cameraStatus.textContent = t("Connecting…");
-  cameraTimeout = setTimeout(() => stopCamera(t("No frame received. Check the URL and confirm the stream uses MJPEG.")), 12000);
+  const msg = statusAvailable ? t("Printer online, waiting for first camera frame…") : t("Connecting…");
+  cameraStatus.textContent = msg;
+  setCameraBanner('connecting', msg);
+  cameraTimeout = setTimeout(() => stopCamera(
+    statusAvailable ? t("Printer online, no camera frame yet.") : t("No frame received. Check the URL and confirm the stream uses MJPEG."),
+    false, 'no_frame'), 12000);
 }
 document.addEventListener('visibilitychange', syncCameraView);
 window.addEventListener('pagehide', () => stopCamera('', true));
@@ -2972,9 +3126,19 @@ cameraImage.onload = () => {
   cameraStatus.textContent = t("Camera frame received.");
 };
 cameraImage.onerror = () => {
-  if (cameraImage.hasAttribute('src')) stopCamera(t("Could not open the MJPEG stream. Check the camera URL."));
+  if (cameraImage.hasAttribute('src')) {
+    const hadFrame = !cameraImage.hidden;
+    stopCamera(hadFrame ? t("Camera stream disconnected.") : t("Could not open the MJPEG stream. Check the camera URL."),
+      false, hadFrame ? 'disconnected' : 'no_frame');
+  }
 };
 el('cameraStop').onclick = () => stopCamera();
+if (el('cameraReconnect')) el('cameraReconnect').onclick = () => {
+  if (managedCamera) { startManagedCamera(); return; }
+  const target = lastDirectCameraUrl || reportedCameraSource || cameraUrl.value.trim();
+  if (target) { directCameraSource = target; startDirectCamera(); }
+  else cameraSettings.showModal();
+};
 // Both layouts share the same elements, listeners, camera session and request targets.
 const panelDefaults = {historyTotals:true, printerDetails:false, manualPanel:true, readingsPanel:true,
   temperaturesPanel:true, 'files-section':true};
@@ -3242,7 +3406,9 @@ function updateJob(data) {
   el('jobFile').title = jobFile;
   card.dataset.active = String(Boolean(data.active));
   el('openJob').textContent = el('jobFile').textContent;
-  el('openJob').title = jobFile;
+  const openHint = jobFile ? jobFile + ' · ' + t("Open in Printer Files") : '';
+  el('openJob').title = openHint;
+  el('openJob').setAttribute('aria-label', openHint || el('openJob').textContent);
   updateJobLink();
   updateJobReprint();
   renderJobProgress(card, showProgress ? data.percent : null);
@@ -3261,6 +3427,27 @@ function updateJob(data) {
   updateJobPreview();
 }
 
+let lastBedControl = null, lastStatusSerial = '', lastBedActual = null, lastBedTarget = null, bedPending = false;
+let connectionErrorKind = '';
+function currentPrinterIdentity() {
+  const printer = fleetPrinters.find(item => item.current);
+  if (!printer) return lastStatusSerial ? 'SN …' + lastStatusSerial.slice(-6) : t("Printer");
+  const suffix = printer.serialSuffix || (lastStatusSerial && lastStatusSerial.length > 6 ? lastStatusSerial.slice(-6) : lastStatusSerial);
+  const id = suffix ? printer.host + ' · SN …' + suffix : printer.host;
+  return printer.name && printer.name !== printer.host ? printer.name + ' (' + id + ')' : id;
+}
+function updateBedButton() {
+  const button = el('bedSetButton');
+  if (!button) return;
+  const age = readingAge(lastObservation);
+  const stale = !statusAvailable || (age != null && age > maxReadingAge);
+  const allowed = Boolean(lastBedControl && !stale && !bedPending && (lastBedControl.canHeat || lastBedControl.canOff));
+  button.disabled = !allowed;
+  if (!lastBedControl) button.title = t("Bed temperature control is unavailable on this printer.");
+  else if (stale) button.title = t("Readings delayed");
+  else if (!lastBedControl.canOff && !lastBedControl.canHeat) button.title = t("Printer must be idle to change the bed temperature.");
+  else button.title = t("Set bed temperature");
+}
 async function updateStatus() {
   if (setupTab || polling || document.visibilityState !== 'visible') return;
   polling = true;
@@ -3269,7 +3456,12 @@ async function updateStatus() {
     const data = await getJson('/status');
     statusAvailable = true;
     connectionFailure = '';
+    connectionErrorKind = '';
     lastObservation = data.observedAt;
+    lastBedControl = data.bedControl || null;
+    lastStatusSerial = data.info?.serial || '';
+    lastBedActual = data.bed;
+    lastBedTarget = data.bedTarget;
     if (submittedFile && data.active && data.file === submittedFile) {
       el('filePrintStatus').textContent = t("Print started · {file}", {file:submittedFile});
       submittedFile = null;
@@ -3343,12 +3535,16 @@ async function updateStatus() {
     syncCameraView();
     updatePrinter(data);
     updateActions(data);
+    updateBedButton();
     updateAge();
     if (!catalogLoaded) refreshFiles();
   } catch (error) {
     connection.className = 'connection disconnected';
     statusAvailable = false;
     connectionFailure = error.message;
+    connectionErrorKind = error.errorKind || '';
+    lastBedControl = null;
+    updateBedButton();
     connection.textContent = error.status === 409 ? t("Profile changed") : t("Disconnected");
     setReadingsSummary(error.status === 409 ? t("Profile changed") : t("Readings unavailable"));
     connection.title = error.message;
@@ -3519,8 +3715,10 @@ async function sendManual(key) {
     const homeRequired = error.code === 'home_required';
     const travelLimit = error.code === 'travel_limit';
     const axesBusy = error.code === 'axes_busy';
+    const positionUnavailable = error.code === 'position_unavailable';
     const noReply = error.code === 'no_response' || ['TimeoutError','AbortError','TypeError'].includes(error.name);
     manualFeedback = homeRequired ? t("Home required") : travelLimit ? t("Travel limit")
+      : positionUnavailable ? t("Position unavailable")
       : axesBusy ? t("Axes busy") : noReply ? t("No response") : t("Command failed");
     if (homeRequired) manualHomeRequired = true;
     if (!homeRequired) manualDetail = isCalibration ? calibrationLabels[key] + ' · ' + error.message : error.message;
@@ -3554,12 +3752,25 @@ function updateActions(data, preserveManual = false) {
     : data.manual || null;
   renderManual();
   const state = data.state || '';
-  observedJob = data.active && data.jobControls ? data.jobToken || '' : '';
+  const stale = typeof readingAge === 'function' && typeof maxReadingAge === 'number'
+    && data.observedAt != null && readingAge(data.observedAt) > maxReadingAge;
+  observedJob = data.active && data.jobControls && !stale ? data.jobToken || '' : '';
   const paused = observedJob && state === 'PAUSED';
   const running = observedJob && !paused && state !== 'PAUSING';
   el('pausePrint').hidden = !running;
   el('resumePrint').hidden = !paused;
   el('cancelPrint').hidden = !(running || paused);
+  const controlHint = el('jobControlHint');
+  if (controlHint) {
+    let hint = '';
+    if (data.active && !observedJob) {
+      if (stale) hint = t("Readings delayed — refresh before controlling the print.");
+      else if (!data.jobControls) hint = t("CheckCode required for job controls.");
+      else if (state === 'PAUSING') hint = t("Waiting for pause confirmation…");
+    }
+    controlHint.textContent = hint;
+    controlHint.hidden = !hint;
+  }
   const cancel = el('cancelPrint');
   if (cancel.classList.contains('armed') && cancel.dataset.job !== observedJob) {
     cancel.classList.remove('armed');
@@ -3633,6 +3844,27 @@ el('printDialog').onclose = () => {
   el('sourceFile').value = '';
 };
 
+function syncPrintConfirmState() {
+  const hint = el('printSlotHint');
+  const creatorMissing = printOptions?.family === 'creator' && !sourceToken;
+  const selects = [...(el('printSlots')?.querySelectorAll?.('select') || [])];
+  const missingRequired = selects.some(select => select.required && !select.value);
+  const noMatch = selects.some(select => select.required && select.options?.length <= 1);
+  const anySlotShown = selects.length > 0;
+  const noneSelected = anySlotShown && !selects.some(select => select.value);
+  const age = typeof readingAge === 'function' && typeof lastObservation === 'number' ? readingAge(lastObservation) : null;
+  const stale = typeof maxReadingAge === 'number' && age != null && age > maxReadingAge;
+  const blocked = creatorMissing || missingRequired || noneSelected || stale;
+  el('confirmPrint').disabled = blocked;
+  if (hint) {
+    let message = '';
+    if (stale) message = t("Readings delayed — refresh before starting a print.");
+    else if (noMatch) message = t("No loaded slot matches the required material.");
+    else if (missingRequired || noneSelected) message = t("Select a matching loaded slot for each required filament.");
+    hint.textContent = message;
+    hint.hidden = !message;
+  }
+}
 function renderPrintSlots(requirements) {
   const rows = el('printSlots');
   rows.replaceChildren();
@@ -3671,21 +3903,26 @@ function renderPrintSlots(requirements) {
       const updateColors = () => {
         colors.replaceChildren(swatch(t("File"), item.materialColor));
         const slot = slots.find(entry => String(entry.id) === select.value);
-        if (!slot?.color) return;
-        colors.append(swatch(t("Slot"),slot.color));
-        if (item.materialColor.toUpperCase() !== slot.color.toUpperCase()) {
-          const warning = document.createElement('span');
-          warning.className = 'filament-warning';
-          warning.dataset.icon = 'warning';
-          warning.textContent = t("Color differs");
-          colors.append(warning);
+        if (slot?.color) {
+          colors.append(swatch(t("Slot"),slot.color));
+          if (item.materialColor.toUpperCase() !== slot.color.toUpperCase()) {
+            const warning = document.createElement('span');
+            warning.className = 'filament-warning';
+            warning.dataset.icon = 'warning';
+            warning.textContent = t("Color differs");
+            colors.append(warning);
+          }
         }
+        syncPrintConfirmState();
       };
       select.onchange = updateColors;
       updateColors();
       rows.append(colors);
+    } else {
+      select.onchange = syncPrintConfirmState;
     }
   }
+  syncPrintConfirmState();
 }
 
 async function readPrintSource(file) {
@@ -3742,7 +3979,11 @@ function openPrint(file) {
   el('useSavedSource').disabled = false;
   el('sourceStatus').textContent = '';
   el('confirmPrint').disabled = creator;
-  el('printSelection').textContent = file.name + ' · ' + printOptions.printer;
+  const targetPrinter = typeof fleetPrinters !== 'undefined' && fleetPrinters.find(item => item.host === printOptions.printer);
+  const printerText = typeof formatPrinterIdentity === 'function' && targetPrinter
+    ? formatPrinterIdentity(targetPrinter) : printOptions.printer;
+  el('printSelection').textContent = file.name + ' · ' + printerText;
+  selectedFile.serial = typeof lastStatusSerial === 'string' ? lastStatusSerial : '';
   el('printError').textContent = '';
   el('levelOption').hidden = !printOptions.http;
   el('printLevel').checked = false;
@@ -3767,7 +4008,9 @@ el('printForm').onsubmit = async event => {
     const file = selectedFile;
     const url = endpoint('/action');
     url.searchParams.set('printer', file.printer);
-    await postLocal('action', url, {action:'print/' + file.id + '/' + Number(el('printLevel').checked) + '/' + slots + (sourceToken ? '/' + sourceToken : '')});
+    const body = {action:'print/' + file.id + '/' + Number(el('printLevel').checked) + '/' + slots + (sourceToken ? '/' + sourceToken : '')};
+    if (file.serial) body.serial = file.serial;
+    await postLocal('action', url, body);
     submittedFile = file.name;
     submittedUntil = Date.now() + 60000;
     submittedSource = Boolean(sourceToken);
@@ -3925,7 +4168,7 @@ el('uploadFile').onclick = () => {
   uploadFileInput.value = '';
   uploadFileName.value = '';
   uploadFileMessage.textContent = t("The file will be saved on the printer without starting a print.");
-  el('uploadFilePrinter').textContent = currentPrinterName();
+  el('uploadFilePrinter').textContent = currentPrinterIdentity();
   uploadFileProgress.hidden = true;
   uploadFileDialog.showModal();
 };
@@ -4641,8 +4884,15 @@ function applyView() {
   const showSetup = setupTab || (setupRequired && !hasPrinters && !statusAvailable && !showHistory);
   el('setup').hidden = !showSetup;
   el('recovery').hidden = !telemetryFailure || showSetup || showHistory;
+  const errorKindHint = typeof connectionErrorKind !== 'undefined' ? {
+    permission: t("Allow access to the printer, then reload the plugin."),
+    auth: t("Check the printer serial number and CheckCode."),
+    busy: t("The printer connection is busy. Close other clients and try again."),
+    unreachable: t("Could not reach the printer. Check its IP address, power and local network."),
+  }[connectionErrorKind] || '' : '';
   el('recoveryStatus').textContent = changed ? t("Profile changed")
-    : showMonitor && statusAvailable ? t("Trend unavailable") : t("Readings unavailable");
+    : errorKindHint || (showMonitor && statusAvailable ? t("Trend unavailable") : t("Readings unavailable"));
+  if (el('recoveryDiagnose')) el('recoveryDiagnose').hidden = changed || !hasPrinters;
   el('returnToProfile').hidden = !changed || !selectedPrinter;
   el('returnToProfile').href = location.pathname;
   el('history').hidden = !showHistory;
@@ -4658,9 +4908,15 @@ function applyView() {
   for (const [id,key] of [['monitorTab','monitor'],['fleetToggle','fleet'],['historyTab','history']])
     el(id).setAttribute('aria-current',view === key ? 'page' : 'false');
   const picker=el('devicePicker');
-  const options = JSON.stringify(fleetPrinters.map(p=>[p.name,p.host,p.current]));
+  const counts = new Map();
+  for (const p of fleetPrinters) { const label = p.name || p.host; counts.set(label, (counts.get(label) || 0) + 1); }
+  const options = JSON.stringify(fleetPrinters.map(p=>[p.name,p.host,p.serialSuffix,p.current]));
   if (picker.dataset.options !== options) {
-    picker.replaceChildren(...fleetPrinters.map(p=>new Option(p.name||p.host,p.host,false,p.current)));
+    picker.replaceChildren(...fleetPrinters.map(p=>{
+      const base = p.name || p.host;
+      const label = (counts.get(base) || 0) > 1 ? (typeof formatPrinterIdentity === 'function' ? formatPrinterIdentity(p) : base + ' (' + p.host + ')') : base;
+      return new Option(label, p.host, false, p.current);
+    }));
     picker.dataset.options = options;
   }
   picker.hidden = !showMonitor || fleetPrinters.length < 2;
@@ -4686,7 +4942,15 @@ function switchTab(next) {
   }
 }
 el('devicePicker').onchange = event => {location.href = printerPage(event.target.value);};
-el('retryReadings').onclick = () => location.reload();
+el('retryReadings').onclick = async () => {
+  try {
+    const url = endpoint('/status');
+    url.searchParams.set('refresh', '1');
+    await fetch(url, {signal:AbortSignal.timeout(3000)});
+  } catch {}
+  location.reload();
+};
+if (el('recoveryDiagnose')) el('recoveryDiagnose').onclick = () => diagnose();
 el('monitorTab').onclick = () => switchTab('monitor');
 el('historyTab').onclick = () => {
   el('includeOlder').checked = false;
@@ -6208,6 +6472,14 @@ def manual_controls(detail, state, tcp_model="", nozzle=None, *, tcp_idle_after_
             "description": " · ".join(notes), "errorCode": error}
 
 
+class CommandResult(str):
+    """String command result carrying a structured outcome state."""
+    def __new__(cls, text, outcome="accepted"):
+        obj = super().__new__(cls, text)
+        obj.outcome = outcome
+        return obj
+
+
 class ManualHomeRequired(ValueError):
     pass
 
@@ -6218,6 +6490,65 @@ class ManualTravelLimit(ValueError):
 
 class ManualAxesBusy(ValueError):
     pass
+
+
+class ManualPositionUnavailable(ValueError):
+    pass
+
+
+def bed_control(detail, state, tcp_model="", *, tcp_idle_after_cancel=False):
+    tcp = manual_family(tcp_model)
+    pid = detail.get("pid") if detail else None
+    model = ((detail or {}).get("model") or tcp_model) if pid is None else DISCOVERY_MODELS.get(printer_pid(pid))
+    family = manual_family(model)
+    if not family or family not in BED_MAX_TEMP or (tcp and tcp != family):
+        return None
+    transport = "tcp" if family == "5m" and tcp == "5m" else "http"
+    if transport == "http" and not detail:
+        return None
+    error = printer_error_code(detail or {})
+    idle = tcp_idle_after_cancel or (
+        state in {"READY", "IDLE"}
+        and (transport == "tcp" or str((detail or {}).get("status", "")).strip().upper() in {"READY", "IDLE"})
+    )
+    can_off = bool(idle)
+    can_heat = bool(idle and not error)
+    reason = "" if can_heat else ("error" if error else "not_idle")
+    return {
+        "maxTemp": BED_MAX_TEMP[family],
+        "minTemp": BED_MIN_TEMP,
+        "transport": transport,
+        "family": family,
+        "canHeat": can_heat,
+        "canOff": can_off,
+        "reason": reason,
+        "errorCode": error,
+    }
+
+
+def bed_temperature_payload(target, family):
+    if family not in BED_MAX_TEMP or type(target) is not int or (target != 0 and not BED_MIN_TEMP <= target <= BED_MAX_TEMP[family]):
+        raise ValueError("Unsupported bed target.")
+    platform = -100 if target == 0 else target
+    if family == "creator":
+        # Creator 5 firmware requires nozzles length 4; negative sentinels leave every nozzle and chamber unchanged.
+        return {"cmd": "temperatureCtl_cmd", "args": {"platform": platform, "nozzles": [-200, -200, -200, -200], "chamber": -200}}
+    return {"cmd": "temperatureCtl_cmd", "args": {"platform": platform, "rightNozzle": -200, "leftNozzle": -200, "chamber": -200}}
+
+
+def _mark_cleanup_failed(action_error, cleanup_error):
+    action_error.cleanup_failed = True
+    if hasattr(action_error, "add_note"):
+        action_error.add_note(f"Control release (M602) failed: {cleanup_error}")
+
+
+def _raise_m602_failure(cleanup_error, context):
+    message = f"{context} Failed to release printer control (M602)."
+    if isinstance(cleanup_error, TimeoutError):
+        raise TimeoutError(message) from cleanup_error
+    if isinstance(cleanup_error, OSError):
+        raise OSError(message) from cleanup_error
+    raise ValueError(message) from cleanup_error
 
 
 MANUAL_TRAVEL = {"3": (150, 150, 150), "4": (220, 200, 250),
@@ -6304,6 +6635,7 @@ def tcp_manual_move(host, key, volume, model, release_marker=None, settled_homin
             return reply
 
         send("M601 S1")
+        action_error = None
         try:
             status = send("M119")
             mode_match = re.search(r"^MoveMode:[ \t]*(\S+)", status, re.M | re.I)
@@ -6319,6 +6651,22 @@ def tcp_manual_move(host, key, volume, model, release_marker=None, settled_homin
                     verified_park = settled_homing
             if mode in {"MOVING", "HOMING"}:
                 raise ManualAxesBusy("Printer must be idle. Wait for movement or Home to finish.")
+            if key.startswith("bed"):
+                family = manual_family(model)
+                match = re.fullmatch(r"bed(\d{1,3})", key)
+                if family != "5m" or not match:
+                    raise ValueError("Unsupported bed target.")
+                target = int(match[1])
+                if target != 0 and not BED_MIN_TEMP <= target <= BED_MAX_TEMP[family]:
+                    raise ValueError("Unsupported bed target.")
+                send(f"M140 S{target}")
+                for attempt in range(4):
+                    if attempt:
+                        time.sleep(0.5)
+                    reading = re.search(r"\bB:\s*[\d.]+\s*/\s*(\d+(?:\.\d+)?)", send("M105"))
+                    if reading and float(reading[1]) == target:
+                        return CommandResult("Printer confirmed the bed target.", "confirmed")
+                return CommandResult("Command accepted. The printer has not confirmed the bed target.", "unconfirmed")
             if key.startswith("heat"):
                 if manual_family(model) != "5m" or not re.fullmatch(r"heat(?:0|180|200|220|240|260|280)", key):
                     raise ValueError("Unsupported nozzle target.")
@@ -6329,7 +6677,7 @@ def tcp_manual_move(host, key, volume, model, release_marker=None, settled_homin
                         time.sleep(0.5)
                     reading = re.search(r"\bT0:\s*[\d.]+\s*/\s*(\d+(?:\.\d+)?)", send("M105"))
                     if reading and float(reading[1]) == target:
-                        return "Printer confirmed the nozzle target."
+                        return CommandResult("Printer confirmed the nozzle target.", "confirmed")
                 raise ValueError("Printer has not confirmed the nozzle target. Check Printer Readings.")
             if key == "home":
                 try:
@@ -6378,9 +6726,18 @@ def tcp_manual_move(host, key, volume, model, release_marker=None, settled_homin
                     expected = list(coordinates)
                     expected["XYZ".index(axis)] = round(target, 3)
                     record_target(tuple(expected))
+        except BaseException as error:
+            action_error = error
+            raise
         finally:
-            send("M602")
-    return "Move sent to the printer."
+            try:
+                send("M602")
+            except (OSError, ValueError) as cleanup_error:
+                if action_error is not None:
+                    _mark_cleanup_failed(action_error, cleanup_error)
+                else:
+                    _raise_m602_failure(cleanup_error, "Command sent.")
+    return CommandResult("Move sent to the printer.", "accepted")
 
 
 def manual_payload(key, controls):
@@ -6482,6 +6839,7 @@ def read_http_status(host, serial, check_code):
         "fan": detail_number(detail, "coolingFanSpeed", 0, 100),
         "speed": detail_number(detail, "printSpeedAdjust", 1, 1000),
         "cameraUrl": camera, "managedCamera": creator, "manual": manual_controls(detail, state),
+        "bedControl": bed_control(detail, state),
         "info": {"model": model, "name": field("name"), "firmware": field("firmwareVersion"),
                  "serial": serial, "mac": field("macAddr"), "volume": list(map(int, volume.groups())) if volume else None,
                  "tools": detail_number(detail, "nozzleCnt", 1, 16)},
@@ -6635,6 +6993,7 @@ def read_status(host, check_code, include_details=False):
         "jobControls": bool(serial and check_code and not time_hint),
         "materials": slots, "light": light, "slotEditor": editor, "transport": "TCP + HTTP" if detail else "TCP",
         "manual": controls,
+        "bedControl": bed_control(detail, state, info.get("model", ""), tcp_idle_after_cancel=tcp_idle_after_cancel),
         "remaining": math.ceil(seconds) if seconds is not None else None,
         "timeHint": time_hint or ("The printer has not reported the remaining time yet" if active and seconds is None else ""),
         "elapsed": int(elapsed) if elapsed is not None else None,
@@ -7173,6 +7532,58 @@ def same_observed_job(previous, current):
     return True
 
 
+def guard_stale_layer(status, previous=None):
+    """Suppress stale printLayer carried over from a previous job right as a new job starts."""
+    if not status or not status.get("active"):
+        return status
+    layer = status.get("layer")
+    if layer is None or layer <= 1:
+        return status
+    state = status.get("state")
+    percent = status.get("percent")
+    elapsed = status.get("elapsed")
+    total = status.get("layerTotal")
+    fresh_start = percent in (None, 0) and elapsed in (None, 0)
+    if state in {"UNZIPPING", "PREPARING", "HEATING"} and fresh_start:
+        return {**status, "layer": None}
+    if not same_observed_job(previous, status):
+        if fresh_start:
+            return {**status, "layer": None}
+        if percent == 0 and total and layer >= total and (elapsed is None or elapsed < 15):
+            return {**status, "layer": None}
+    return status
+
+
+def classify_connection_error(error):
+    if isinstance(error, PermissionError):
+        return "permission", "Allow access to the printer, then reload the plugin."
+    if isinstance(error, UploadInProgress):
+        return "busy", "OrcaSlicer is sending a print job. Try again when it finishes."
+    if isinstance(error, PrinterAPIError):
+        text = str(error).casefold()
+        if any(word in text for word in ("checkcode", "serial", "rejected", "denied", "401", "403", "auth")):
+            return "auth", str(error)
+        return "invalid", str(error)
+    if isinstance(error, ConnectionResetError):
+        return "busy", "The printer connection is busy. Close other clients and try again."
+    if isinstance(error, (TimeoutError, ConnectionRefusedError, OSError)):
+        return "unreachable", "Could not reach the printer. Check its IP address, power and local network."
+    return "invalid", "The printer did not respond"
+
+
+def poll_backoff_interval(failures, base_interval=None):
+    interval = POLL_INTERVAL if base_interval is None else base_interval
+    if failures <= 0:
+        return interval
+    cap = POLL_BACKOFF_MAX if interval >= 1 else max(interval * 16, 1.0)
+    return min(cap, interval * (2 ** min(failures, 4)))
+
+
+def serial_suffix(serial):
+    value = str(serial or "").strip()
+    return value[-6:] if len(value) > 6 else value
+
+
 class PrinterMonitor:
     def __init__(self, adapter, history_path):
         self.adapter = adapter
@@ -7192,6 +7603,8 @@ class PrinterMonitor:
         self.camera_lock = threading.Lock()
         self.next_camera_probe = 0
         self.error = "Connecting to the printer…"
+        self.error_kind = ""
+        self.consecutive_failures = 0
         self.permission_denied = False
         self.poll_worker = None
         self.state_lock = threading.Lock()
@@ -7412,16 +7825,17 @@ class PrinterMonitor:
         probe_camera = time.monotonic() >= self.next_camera_probe
         status = None
         denied = False
+        error_kind = ""
         message = "The printer did not respond"
         try:
             status = self.adapter.status(include_details=probe_camera)
-        except PermissionError:
+        except PermissionError as error:
             denied = True
-            message = "Allow access to the printer, then reload the plugin."
+            error_kind, message = classify_connection_error(error)
         except PrinterAPIError as error:
-            message = str(error)
-        except (OSError, ValueError):
-            pass
+            error_kind, message = classify_connection_error(error)
+        except (OSError, ValueError) as error:
+            error_kind, message = classify_connection_error(error)
         with self.sample_lock:
             if self.retired:
                 return
@@ -7433,6 +7847,8 @@ class PrinterMonitor:
                 self.latest = None
                 self.permission_denied = denied
                 self.error = message
+                self.error_kind = error_kind
+                self.consecutive_failures = getattr(self, "consecutive_failures", 0) + 1
                 if changed:
                     self.history_snapshot = [job.copy() for job in self.history.jobs]
                     self.history_error = self.history.error
@@ -7443,12 +7859,17 @@ class PrinterMonitor:
     def _record_sample(self, status, now, probe_camera):
         status["errorDescription"] = error_description(status.get("info", {}).get("model"),
                                                        status.get("sensors", {}).get("errorCode"))
+        with self.state_lock:
+            previous_latest = self.latest
+        status = guard_stale_layer(status, previous_latest)
         self.history.observe(status, now)
         if getattr(self, "keep_days", 0) and now >= getattr(self, "next_expiry", 0):
             self.history.expire(now, self.keep_days, self.history_media)
             self.next_expiry = now + 3600
         with self.state_lock:
             self.error = ""
+            self.error_kind = ""
+            self.consecutive_failures = 0
             status["observedAt"] = now
             if status.get("active") and status.get("file") and status.get("info", {}).get("serial"):
                 previous_token = self.latest.get("jobToken") if same_observed_job(self.latest, status) else None
@@ -7760,6 +8181,7 @@ class LoopbackServer(LoopbackHTTPServer):
                     history = monitor.history_snapshot
             job = history[0] if history and history[0]["result"] == "active" else {}
             item = {"host": entry["host"], "name": entry["name"],
+                    "serialSuffix": serial_suffix(entry.get("serial") or ((data or {}).get("info") or {}).get("serial")),
                     "current": entry["host"] == current, "error": error,
                     "status": None, "percent": None, "remaining": None,
                     "file": "", "nozzle": None, "bed": None,
@@ -7948,10 +8370,13 @@ class LoopbackServer(LoopbackHTTPServer):
                 pass
         except UploadInProgress:
             monitor.next_due = 0
-        except Exception:
+        except Exception as error:
+            kind, _ = classify_connection_error(error)
             with monitor.state_lock:
                 monitor.latest = None
                 monitor.error = "Could not update printer data."
+                monitor.error_kind = kind
+                monitor.consecutive_failures = getattr(monitor, "consecutive_failures", 0) + 1
 
     def poll_printer(self):
         try:
@@ -7994,8 +8419,10 @@ class LoopbackServer(LoopbackHTTPServer):
                                 or self.upload_active()):
                             continue
                         priority = self.viewed_host if self.viewed_host in hosts else entries[0]["host"]
-                        interval = POLL_INTERVAL if entry["host"] == priority or len(entries) <= 3 else IDLE_POLL_INTERVAL
-                        if monitor.manual_home_until:
+                        base_interval = POLL_INTERVAL if entry["host"] == priority or len(entries) <= 3 else IDLE_POLL_INTERVAL
+                        failures = getattr(monitor, "consecutive_failures", 0)
+                        interval = poll_backoff_interval(failures, base_interval) if failures else base_interval
+                        if monitor.manual_home_until and not failures:
                             interval = 1
                         monitor.next_due = mono + interval
                         monitor.poll_worker = threading.Thread(
@@ -8207,18 +8634,24 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     monitor = self.server.monitors.get(endpoint)
                     if monitor is not None:
                         with monitor.state_lock:
+                            monitor.consecutive_failures = 0
+                            monitor.error_kind = ""
                             if monitor.permission_denied:
                                 monitor.permission_denied = False
-                                monitor.next_due = 0.0
+                            monitor.next_due = 0.0
                 report = {"transport": status["transport"], "authenticated": status["jobControls"],
                           "cameraReported": bool(status["cameraUrl"]), "telemetry": True}
                 if parse_qs(urlsplit(self.path).query).get("capabilities") == ["1"]:
                     report.update(capability_report(status, entry, monitor))
                 self.reply_json(report)
             except UploadInProgress:
-                self.reply_json({"error": "Monitoring is paused during file transfer."}, 503)
+                self.reply_json({"error": "Monitoring is paused during file transfer.", "errorKind": "busy"}, 503)
             except (OSError, ValueError) as error:
-                self.reply_json({"error": str(error) if isinstance(error, PrinterAPIError) else "Printer did not respond."}, 503)
+                kind, hint = classify_connection_error(error)
+                message = str(error) if isinstance(error, PrinterAPIError) else (
+                    hint if kind in {"permission", "auth", "busy", "unreachable"} else "Printer did not respond."
+                )
+                self.reply_json({"error": message, "errorKind": kind}, 503)
             return
         if route == "settings" and action == "settings":
             self.save_settings()
@@ -8479,32 +8912,60 @@ class MonitorHandler(BaseHTTPRequestHandler):
             self.reply_json({"error": "Printer control is unavailable."}, 503)
             return
         try:
+            expected_serial = payload.get("serial") if isinstance(payload.get("serial"), str) else None
             if command in ("pause", "resume", "cancel"):
                 job = payload.get("job")
                 if not isinstance(job, str) or not re.fullmatch(r"[0-9a-f]{32}", job):
                     raise ValueError("The print job changed. Refresh its status and try again.")
                 state = act(endpoint, command, expected_job=job)
             else:
-                state = act(endpoint, str(command or ""))
+                if expected_serial is not None and isinstance(command, str) and command.startswith(("bed/", "print/", "manual/")):
+                    state = act(endpoint, command, expected_serial=expected_serial)
+                else:
+                    state = act(endpoint, str(command or ""))
         except (TimeoutError, ConnectionError) as error:
-            self.reply_json({"error": str(error) or "Printer did not respond.", "code": "no_response"}, 503)
+            message = str(error) or "Printer did not respond."
+            cleanup_failed = bool(getattr(error, "cleanup_failed", False))
+            if cleanup_failed:
+                message = message + " Control release (M602) also failed."
+            body = {"error": message, "code": "no_response", "outcome": "unconfirmed"}
+            if cleanup_failed:
+                body["cleanupFailed"] = True
+            self.reply_json(body, 503)
             return
         except ManualHomeRequired as error:
-            self.reply_json({"error": str(error), "code": "home_required"}, 409)
+            self.reply_json({"error": str(error), "code": "home_required", "outcome": "blocked"}, 409)
             return
         except ManualTravelLimit as error:
-            self.reply_json({"error": str(error), "code": "travel_limit"}, 409)
+            self.reply_json({"error": str(error), "code": "travel_limit", "outcome": "blocked"}, 409)
             return
         except ManualAxesBusy as error:
-            self.reply_json({"error": str(error), "code": "axes_busy"}, 409)
+            self.reply_json({"error": str(error), "code": "axes_busy", "outcome": "blocked"}, 409)
+            return
+        except ManualPositionUnavailable as error:
+            self.reply_json({"error": str(error), "code": "position_unavailable", "outcome": "blocked"}, 409)
             return
         except ValueError as error:
-            self.reply_json({"error": str(error)}, 400)
+            cleanup_failed = bool(getattr(error, "cleanup_failed", False))
+            message = str(error) + (" Control release (M602) also failed." if cleanup_failed else "")
+            code = getattr(error, "code", None)
+            outcome = "unconfirmed" if code == "unconfirmed" else "blocked"
+            body = {"error": message, "outcome": outcome}
+            if code:
+                body["code"] = code
+            if cleanup_failed:
+                body["cleanupFailed"] = True
+            self.reply_json(body, 400)
             return
         except (OSError, RuntimeError) as error:
-            self.reply_json({"error": str(error)}, 503)
+            cleanup_failed = bool(getattr(error, "cleanup_failed", False))
+            message = str(error) + (" Control release (M602) also failed." if cleanup_failed else "")
+            body = {"error": message, "outcome": "unconfirmed"}
+            if cleanup_failed:
+                body["cleanupFailed"] = True
+            self.reply_json(body, 503)
             return
-        self.reply_json({"state": state})
+        self.reply_json({"state": str(state), "outcome": getattr(state, "outcome", "accepted")})
 
     def save_settings(self):
         try:
@@ -8616,6 +9077,10 @@ class MonitorHandler(BaseHTTPRequestHandler):
             monitor = self.server.monitors.get(endpoint)
             if route == "status" and monitor is not None:
                 self.server.viewed_host = endpoint
+                if parse_qs(urlsplit(self.path).query).get("refresh") == ["1"]:
+                    with monitor.state_lock:
+                        monitor.consecutive_failures = 0
+                        monitor.next_due = 0.0
             uploading = self.server.upload_active()
             if monitor is None:
                 if route == "telemetry":
@@ -8645,12 +9110,16 @@ class MonitorHandler(BaseHTTPRequestHandler):
             with monitor.state_lock:
                 data = monitor.latest
                 error = monitor.error
+                error_kind = getattr(monitor, "error_kind", "")
                 calibration = monitor.calibration
                 if route == "status" and data is not None:
                     data = {**data, "manual": monitor.manual_controls_view(data.get("manual"), data),
                             "lastCompleted": last_completed_job(monitor.history_snapshot)}
             if data is None:
-                self.reply_json({"error": error}, 503)
+                body = {"error": error}
+                if error_kind:
+                    body["errorKind"] = error_kind
+                self.reply_json(body, 503)
                 return
             if route == "status":
                 self.reply_json({**data, "calibration": calibration, "fileCatalogRevision": self.server.file_catalog_revision})
@@ -8752,6 +9221,9 @@ class MonitorHandler(BaseHTTPRequestHandler):
 class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
     _server = None
     _setup_window = None
+    _unloaded = False
+    _notify_lock = None
+    _recent_notifications = None
     instance = None
     active_placement = DEFAULT_PLACEMENT
     host_language = "en"
@@ -8945,6 +9417,7 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
             pass
 
     def on_unload(self):
+        self._unloaded = True
         if self._server is None:
             return
         self._stopping.set()
@@ -9243,13 +9716,27 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
             return False
 
     def notify(self, monitor):
-        """Show a host notification for a transition or an enabled reminder."""
+        """Show a host notification for a transition or an enabled reminder.
+
+        OrcaSlicer hosts may invoke script callbacks from worker threads or reject
+        notification calls during window close/unload; serialize, deduplicate bursts,
+        and fail closed when stopping or unloaded without disturbing polling.
+        """
+        if getattr(self, "_unloaded", False):
+            return
+        stopping = getattr(self, "_stopping", None)
+        if stopping is not None and stopping.is_set():
+            return
+        server = getattr(self, "_server", None)
+        if server is not None and getattr(server, "stopping", None) is not None and server.stopping.is_set():
+            return
         with monitor.state_lock:
             data = monitor.latest
         preferences = getattr(monitor, "notifications", NOTIFICATIONS)
         reminder = self.reminder(monitor, data, preferences)
+        now_mono = None
         if not data:
-            now = time.monotonic()
+            now = now_mono = time.monotonic()
             if getattr(monitor, "offline_since", None) is None:
                 monitor.offline_since = now
             if not preferences["offline"] or now - monitor.offline_since < 60 or getattr(monitor, "offline_notified", False):
@@ -9278,33 +9765,57 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
         elif state == "OFFLINE":
             message = "Printer offline for at least one minute"
         else:
+            recent = getattr(self, "_recent_notifications", None)
+            if isinstance(recent, dict):
+                host = getattr(getattr(monitor, "adapter", None), "host", "")
+                recent.pop(host, None)
             return
-        language = self._server.language_for() if self._server is not None else self.host_language
+        language = server.language_for() if server is not None else self.host_language
         name = getattr(monitor, "name", "") or translate(language, "Printer")
         message = translate(language, message)
         if state == "ERROR" and data.get("errorDescription"):
             message += " · " + translate(language, data["errorDescription"])
         file = (data or {}).get("file") or ""
-        try:
-            ui = orca.host.ui
-            levels = ui.NotificationLevel
-            level = getattr(levels, "WarningNotificationLevel" if state in {"ERROR", "OFFLINE"}
-                            else "RegularNotificationLevel")
-            text = f"{name}: {message}" + (f" — {file}" if file else "")
-            host = getattr(getattr(monitor, "adapter", None), "host", "")
-            if (reminder and host and self._server is not None and hasattr(ui, "create_window")
-                    and (self.active_placement == "flashforge" or self.profile_info().get("token"))):
-                device = history_identity(data)
-                try:
-                    ui.push_notification(level, text, translate(language, "Monitor"),
-                                         lambda: self.open_reminder(host, device))
-                    return
-                except TypeError:
-                    # Older host bindings only accept a level and a message.
-                    pass
-            ui.push_notification(level, text)
-        except (AttributeError, RuntimeError, TypeError):
-            pass
+        host = getattr(getattr(monitor, "adapter", None), "host", "")
+        lock = getattr(self, "_notify_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._notify_lock = lock
+        with lock:
+            if getattr(self, "_unloaded", False):
+                return
+            if stopping is not None and stopping.is_set():
+                return
+            if now_mono is None:
+                now_mono = time.monotonic()
+            recent = getattr(self, "_recent_notifications", None)
+            if recent is None:
+                recent = {}
+                self._recent_notifications = recent
+            dedup_sig = (state, message, file)
+            entry = recent.get(host)
+            if entry is not None and entry[0] == dedup_sig and now_mono - entry[1] < 10.0:
+                return
+            recent[host] = (dedup_sig, now_mono)
+            try:
+                ui = orca.host.ui
+                levels = ui.NotificationLevel
+                level = getattr(levels, "WarningNotificationLevel" if state in {"ERROR", "OFFLINE"}
+                                else "RegularNotificationLevel")
+                text = f"{name}: {message}" + (f" — {file}" if file else "")
+                if (reminder and host and server is not None and hasattr(ui, "create_window")
+                        and (self.active_placement == "flashforge" or self.profile_info().get("token"))):
+                    device = history_identity(data)
+                    try:
+                        ui.push_notification(level, text, translate(language, "Monitor"),
+                                             lambda: self.open_reminder(host, device))
+                        return
+                    except TypeError:
+                        # Older host bindings only accept a level and a message.
+                        pass
+                ui.push_notification(level, text)
+            except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
+                pass
 
     ACTIONS = {"pause": "pause", "resume": "continue", "cancel": "cancel"}
     CONFIRMED_STATES = {
@@ -9324,7 +9835,7 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                 raise ValueError("Light control is unavailable on this printer.")
             enabled = light[1] == "on"
             if current["light"] is enabled:
-                return "On" if enabled else "Off"
+                return CommandResult("On" if enabled else "Off", "confirmed")
             command, args = "lightControl_cmd", {"status": "open" if enabled else "close"}
         else:
             slot_id, material, color = int(slot[1]), slot[2], slot[3]
@@ -9354,18 +9865,76 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                     if monitor.latest:
                         monitor.latest = {**monitor.latest, "light": enabled,
                                           "sensors": {**monitor.latest.get("sensors", {}), "led": enabled}}
-                return "On" if enabled else "Off"
+                return CommandResult("On" if enabled else "Off", "confirmed")
             if slot and any(item["id"] == slot_id and item.get("name") == material
                             and item.get("color", "").upper() == "#" + color for item in slots):
                 with monitor.state_lock:
                     if monitor.latest:
                         monitor.latest = {**monitor.latest, "materials": slots}
-                return "Slot updated."
-        raise ValueError("The printer did not confirm the change.")
+                return CommandResult("Slot updated.", "confirmed")
+        error = ValueError("The printer did not confirm the change.")
+        error.code = "unconfirmed"
+        raise error
 
-    def start_stored_file(self, monitor, entry, file_id, level, slots, source_token=None):
+    def set_bed_temperature(self, monitor, entry, target, expected_serial=None):
+        current = monitor.adapter.status(include_details=True)
+        serial = current["info"].get("serial") or ""
+        if expected_serial and serial != expected_serial:
+            raise ValueError("The selected printer changed. Refresh its status and try again.")
+        if entry["serial"] and entry["serial"] != serial:
+            raise ValueError("Check the printer serial number and CheckCode.")
+        control = current.get("bedControl")
+        if not control:
+            raise ValueError("Bed temperature control is unavailable on this printer.")
+        family = control["family"]
+        if target != 0 and not BED_MIN_TEMP <= target <= control["maxTemp"]:
+            raise ValueError(f"Bed temperature must be 0 or between {BED_MIN_TEMP} and {control['maxTemp']} °C.")
+        if target == 0:
+            if not control["canOff"]:
+                raise ValueError("Printer must be idle to change the bed temperature.")
+        elif not control["canHeat"]:
+            if control["reason"] == "error":
+                raise ValueError("Clear the printer error before heating the bed.")
+            raise ValueError("Printer must be idle to change the bed temperature.")
+        if self._server.upload_active() or self._server.stopping.is_set():
+            raise UploadInProgress
+        host = entry["host"]
+        if control["transport"] == "tcp":
+            result = tcp_manual_move(host, f"bed{target}", current["info"].get("volume"),
+                                     current["info"].get("model", ""),
+                                     require_idle_axes=current["state"] in CANCELLED_JOB)
+            monitor.next_due = 0
+            if getattr(result, "outcome", "") == "confirmed":
+                with monitor.state_lock:
+                    if monitor.latest:
+                        temps = {**monitor.latest.get("temperatures", {}), "bedTarget": float(target)}
+                        monitor.latest = {**monitor.latest, "bedTarget": float(target), "temperatures": temps}
+            return result
+        if not serial or not entry["code"]:
+            raise ValueError("Check the printer serial number and CheckCode.")
+        payload = bed_temperature_payload(target, family)
+        printer_api(host, serial, entry["code"], "/control", {"payload": payload})
+        monitor.next_due = 0
+        for attempt in range(4):
+            if attempt and self._server.stopping.wait(0.5):
+                break
+            if self._server.upload_active() or self._server.stopping.is_set():
+                break
+            detail = read_http_detail(host, serial, entry["code"])
+            reported = detail_number(detail, "platTargetTemp", 0, 200)
+            if reported is not None and reported == float(target):
+                with monitor.state_lock:
+                    if monitor.latest:
+                        temps = {**monitor.latest.get("temperatures", {}), "bedTarget": float(target)}
+                        monitor.latest = {**monitor.latest, "bedTarget": float(target), "temperatures": temps}
+                return CommandResult("Printer confirmed the bed target.", "confirmed")
+        return CommandResult("Command accepted. The printer has not confirmed the bed target.", "unconfirmed")
+
+    def start_stored_file(self, monitor, entry, file_id, level, slots, source_token=None, expected_serial=None):
         current = monitor.adapter.status(include_details=True)
         serial = current["info"].get("serial")
+        if expected_serial and serial != expected_serial:
+            raise ValueError("The selected printer changed. Refresh its status and try again.")
         family = manual_family(current["info"].get("model"))
         if not family or (entry["serial"] and entry["serial"] != serial):
             raise ValueError("Check the selected printer.")
@@ -9390,6 +9959,7 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
             with socket.create_connection((entry["host"], PORT), timeout=3) as sock:
                 if "control success" not in command(sock, "M601 S1").lower():
                     raise ValueError("Printer denied control.")
+                action_error = None
                 try:
                     if not re.search(r"^MachineStatus:[ \t]*(READY|IDLE)[ \t]*\r?$", command(sock, "M119"), re.M | re.I):
                         raise ValueError("The printer must be idle.")
@@ -9397,8 +9967,17 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                     reply, _ = command_reply(sock, b"M23 0:" + path)
                     if re.search(rb"error|failed|not exist|not found|denied", reply, re.I):
                         raise ValueError("Printer rejected the selected file.")
+                except BaseException as error:
+                    action_error = error
+                    raise
                 finally:
-                    command(sock, "M602")
+                    try:
+                        command(sock, "M602")
+                    except (OSError, ValueError) as cleanup_error:
+                        if action_error is not None:
+                            _mark_cleanup_failed(action_error, cleanup_error)
+                        else:
+                            _raise_m602_failure(cleanup_error, "Print requested.")
         else:
             if not serial or not entry["code"]:
                 raise ValueError("Configure the printer serial number and CheckCode.")
@@ -9453,15 +10032,16 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                 monitor.pending_print_source = source
                 monitor.print_source = None
         monitor.next_due = 0
-        return "Print requested."
+        return CommandResult("Print requested.", "accepted")
 
-    def act(self, host, action, expected_file=None, *, expected_job=None):
+    def act(self, host, action, expected_file=None, *, expected_job=None, expected_serial=None):
         target = self.ACTIONS.get(action)
         manual = action.startswith("manual/")
+        bed = re.fullmatch(r"bed/(\d{1,3})", action)
         stored = re.fullmatch(r"print/([0-9a-f]{32})/([01])/([0-4]{4}|)(?:/([0-9a-f]{32}))?", action)
         light = re.fullmatch(r"light/(on|off)", action)
         slot = re.fullmatch(r"slot/([1-4])/([A-Za-z0-9-]{1,16})/([0-9A-F]{6})", action)
-        if target is None and not (manual or stored or light or slot):
+        if target is None and not (manual or bed or stored or light or slot):
             raise ValueError("Unknown printer command.")
         monitor = self._server.monitors.get(host)
         if monitor is None:
@@ -9474,12 +10054,16 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                 if self._server.monitors.get(host) is not monitor:
                     raise ValueError("The printer is not connected yet.")
                 monitor.adapter.configure(entry["code"], entry["serial"])
+                if bed:
+                    return self.set_bed_temperature(monitor, entry, int(bed[1]), expected_serial=expected_serial)
                 if light or slot:
                     return self.set_accessory(monitor, entry, light, slot)
                 if stored:
-                    return self.start_stored_file(monitor, entry, *stored.groups())
+                    return self.start_stored_file(monitor, entry, *stored.groups(), expected_serial=expected_serial)
                 if manual:
                     current = monitor.adapter.status(include_details=True)
+                    if expected_serial and current["info"].get("serial") != expected_serial:
+                        raise ValueError("The selected printer changed. Refresh its status and try again.")
                     key = action[7:]
                     with monitor.state_lock:
                         monitor.bind_manual_printer(current)
@@ -9519,20 +10103,19 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                                     if key in {"home", "release"}:
                                         monitor.expected_manual_position = None
                         if key == "release":
-                            return "Motor release sent."
+                            return CommandResult("Motor release sent.", "accepted")
                         if track_home:
-                            return "Home sent. Waiting for the printer to confirm completion."
+                            return CommandResult("Home sent. Waiting for the printer to confirm completion.", "accepted")
                         return result
                     serial = current["info"].get("serial")
                     if not serial or not entry["code"] or (entry["serial"] and entry["serial"] != serial):
                         raise ValueError("Check the printer serial number and CheckCode.")
                     payload = manual_payload(key, controls)
-                    position_unavailable = False
                     if payload["cmd"] == "moveCtrl_cmd":
                         position = ad5x_axis_position(host, key[0].upper())
-                        position_unavailable = position is None
-                        if not position_unavailable:
-                            checked_manual_target(key, position, current["info"].get("volume"), "ad5x")
+                        if position is None:
+                            raise ManualPositionUnavailable("Axis position unavailable. Manual move blocked because travel limits cannot be checked.")
+                        checked_manual_target(key, position, current["info"].get("volume"), "ad5x")
                     if key in ("level", "shaper"):
                         with monitor.state_lock:
                             if monitor.calibration and monitor.calibration["phase"] == "waiting":
@@ -9547,20 +10130,21 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                     if key == "clear" or key.startswith("timer"):
                         detail = read_http_detail(host, serial, entry["code"])
                         if key == "clear" and "errorCode" in detail and not printer_error_code(detail):
-                            return "Printer reports the error cleared."
+                            return CommandResult("Printer reports the error cleared.", "confirmed")
                         if key.startswith("timer"):
                             minutes = int(key[5:])
                             if (detail.get("autoShutdown") == ("open" if minutes else "close")
                                     and (not minutes or detail.get("autoShutdownTime") == minutes)):
-                                return "Printer confirmed the shutdown timer setting."
-                        return "Command accepted. The printer has not confirmed the change."
-                    if position_unavailable:
-                        return "Printer accepted the command. Axis limits could not be checked."
-                    return "Printer accepted the command."
+                                return CommandResult("Printer confirmed the shutdown timer setting.", "confirmed")
+                        return CommandResult("Command accepted. The printer has not confirmed the change.", "unconfirmed")
+                    return CommandResult("Printer accepted the command.", "accepted")
                 with monitor.state_lock:
                     previous = monitor.latest
+                    observed_at = (previous or {}).get("observedAt")
                     if expected_job is not None and (previous or {}).get("jobToken") != expected_job:
                         raise ValueError("The print job changed. Refresh its status and try again.")
+                    if expected_job is not None and isinstance(observed_at, (int, float)) and time.time() - observed_at > MAX_READING_AGE:
+                        raise ValueError("Readings are delayed. Refresh printer status and try again.")
                 data = monitor.adapter.status(include_details=True)
                 if not same_observed_job(previous, data):
                     with monitor.state_lock:
@@ -9597,7 +10181,7 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                     if data.get("file") and observed.get("file") and data["file"] != observed["file"]:
                         raise RuntimeError(f"The current job changed before {action} could be confirmed.")
                     if state in self.CONFIRMED_STATES[action]:
-                        return state
+                        return CommandResult(state, "confirmed")
                 with monitor.state_lock:
                     last = (monitor.latest or {}).get("state") or "unavailable"
                 raise RuntimeError(f"Printer did not confirm {action}. Last reported state: {last}.")
@@ -14878,6 +15462,110 @@ EXTENDED_MESSAGES = {
     "{time} left": (
         "Noch {time}", "Quedan {time}", "Reste {time}", "Tempo rimasto: {time}", "残り {time}", "남은 시간: {time}",
         "Pozostało {time}", "Tempo restante: {time}", "Осталось {time}", "Залишилося {time}", "剩余 {time}", "剩餘 {time}",
+    ),
+    "Bed temperature": (
+        "Betttemperatur", "Temperatura de la cama", "Température du plateau", "Temperatura del piatto", "ベッド温度", "베드 온도",
+        "Temperatura stołu", "Temperatura da mesa", "Температура стола", "Температура столу", "热床温度", "熱床溫度",
+    ),
+    "Set bed temperature": (
+        "Betttemperatur einstellen", "Ajustar temperatura de la cama", "Régler la température du plateau", "Imposta temperatura del piatto", "ベッド温度を設定", "베드 온도 설정",
+        "Ustaw temperaturę stołu", "Definir temperatura da mesa", "Задать температуру стола", "Задати температуру столу", "设置热床温度", "設定熱床溫度",
+    ),
+    "Bed temperature control is unavailable on this printer.": (
+        "Betttemperaturregelung ist für diesen Drucker nicht verfügbar.", "El control de temperatura de la cama no está disponible en esta impresora.", "Le réglage du plateau n’est pas disponible sur cette imprimante.", "Il controllo della temperatura del piatto non è disponibile su questa stampante.", "このプリンターではベッド温度を制御できません。", "이 프린터에서는 베드 온도를 제어할 수 없습니다.",
+        "Sterowanie temperaturą stołu jest niedostępne dla tej drukarki.", "O controle de temperatura da mesa não está disponível nesta impressora.", "Управление температурой стола недоступно для этого принтера.", "Керування температурою столу недоступне для цього принтера.", "此打印机不支持热床温度控制。", "此印表機不支援熱床溫度控制。",
+    ),
+    "Camera stream disconnected.": (
+        "Kamerastream getrennt.", "Transmisión de cámara desconectada.", "Flux caméra déconnecté.", "Flusso fotocamera disconnesso.", "カメラ映像が切断されました。", "카메라 스트림 연결이 끊어졌습니다.",
+        "Strumień kamery został rozłączony.", "Fluxo da câmera desconectado.", "Поток камеры отключён.", "Потік камери відключено.", "摄像头画面已断开。", "攝影機畫面已中斷。",
+    ),
+    "CheckCode required for job controls.": (
+        "CheckCode für Auftragssteuerung erforderlich.", "Se requiere CheckCode para controlar el trabajo.", "CheckCode requis pour contrôler la tâche.", "CheckCode necessario per controllare il lavoro.", "ジョブ操作には CheckCode が必要です。", "작업 제어에는 CheckCode가 필요합니다.",
+        "Wymagany CheckCode do sterowania zadaniem.", "CheckCode necessário para controlar a impressão.", "Для управления печатью нужен CheckCode.", "Для керування друком потрібен CheckCode.", "任务控制需要 CheckCode。", "工作控制需要 CheckCode。",
+    ),
+    "Clear the printer error before heating the bed.": (
+        "Druckerfehler vor dem Heizen des Betts beheben.", "Borra el error de la impresora antes de calentar la cama.", "Effacez l’erreur de l’imprimante avant de chauffer le plateau.", "Cancella l’errore della stampante prima di riscaldare il piatto.", "ベッドを加熱する前にプリンターのエラーを解除してください。", "베드를 가열하기 전에 프린터 오류를 지우세요.",
+        "Usuń błąd drukarki przed nagrzaniem stołu.", "Limpe o erro da impressora antes de aquecer a mesa.", "Сбросьте ошибку принтера перед нагревом стола.", "Скиньте помилку принтера перед нагрівом столу.", "加热热床前请先清除打印机错误。", "加熱熱床前請先清除印表機錯誤。",
+    ),
+    "Could not reach the printer. Check its IP address, power and local network.": (
+        "Drucker nicht erreichbar. IP-Adresse, Strom und lokales Netzwerk prüfen.", "No se pudo conectar con la impresora. Comprueba su IP, alimentación y red local.", "Impossible de joindre l’imprimante. Vérifiez son IP, son alimentation et le réseau local.", "Impossibile raggiungere la stampante. Controlla IP, alimentazione e rete locale.", "プリンターに接続できません。IP アドレス、電源、ローカルネットワークを確認してください。", "프린터에 연결할 수 없습니다. IP 주소, 전원 및 로컬 네트워크를 확인하세요.",
+        "Nie można połączyć się z drukarką. Sprawdź adres IP, zasilanie i sieć lokalną.", "Não foi possível alcançar a impressora. Verifique o IP, energia e rede local.", "Не удалось связаться с принтером. Проверьте IP-адрес, питание и локальную сеть.", "Не вдалося зв’язатися з принтером. Перевірте IP-адресу, живлення та локальну мережу.", "无法连接到打印机。请检查 IP 地址、电源和局域网。", "無法連線至印表機。請檢查 IP 位址、電源與區域網路。",
+    ),
+    "Enter a temperature between {min} and {max} °C.": (
+        "Temperatur zwischen {min} und {max} °C eingeben.", "Introduce una temperatura entre {min} y {max} °C.", "Saisissez une température entre {min} et {max} °C.", "Inserisci una temperatura tra {min} e {max} °C.", "{min}〜{max} °C の温度を入力してください。", "{min}~{max} °C 사이의 온도를 입력하세요.",
+        "Wprowadź temperaturę od {min} do {max} °C.", "Informe uma temperatura entre {min} e {max} °C.", "Введите температуру от {min} до {max} °C.", "Введіть температуру від {min} до {max} °C.", "请输入 {min} 至 {max} °C 之间的温度。", "請輸入 {min} 至 {max} °C 之間的溫度。",
+    ),
+    "No loaded slot matches the required material.": (
+        "Kein geladener Slot passt zum benötigten Material.", "Ninguna ranura cargada coincide con el material requerido.", "Aucun emplacement chargé ne correspond au matériau requis.", "Nessuno slot caricato corrisponde al materiale richiesto.", "必要な素材に一致するスロットがありません。", "필요한 재료와 일치하는 장착 슬롯이 없습니다.",
+        "Żadne załadowane gniazdo nie pasuje do wymaganego materiału.", "Nenhum slot carregado corresponde ao material necessário.", "Ни один загруженный слот не соответствует нужному материалу.", "Жоден завантажений слот не відповідає потрібному матеріалу.", "没有已装载的料槽匹配所需耗材。", "沒有已裝載的料槽符合所需耗材。",
+    ),
+    "Open in Printer Files": (
+        "In Druckerdateien öffnen", "Abrir en Archivos de la impresora", "Ouvrir dans Fichiers de l’imprimante", "Apri in File della stampante", "プリンターファイルで開く", "프린터 파일에서 열기",
+        "Otwórz w plikach drukarki", "Abrir em Arquivos da impressora", "Открыть в файлах принтера", "Відкрити у файлах принтера", "在打印机文件中打开", "在印表機檔案中開啟",
+    ),
+    "Position unavailable": (
+        "Position nicht verfügbar", "Posición no disponible", "Position indisponible", "Posizione non disponibile", "位置を取得できません", "위치를 확인할 수 없음",
+        "Pozycja niedostępna", "Posição indisponível", "Позиция недоступна", "Позиція недоступна", "位置不可用", "位置無法取得",
+    ),
+    "Presets": (
+        "Voreinstellungen", "Preajustes", "Préréglages", "Preimpostazioni", "プリセット", "프리셋",
+        "Ustawienia wstępne", "Predefinições", "Пресеты", "Пресети", "预设", "預設",
+    ),
+    "Printer must be idle to change the bed temperature.": (
+        "Der Drucker muss im Leerlauf sein, um die Betttemperatur zu ändern.", "La impresora debe estar inactiva para cambiar la temperatura de la cama.", "L’imprimante doit être inactive pour modifier le plateau.", "La stampante deve essere inattiva per cambiare la temperatura del piatto.", "ベッド温度を変更するにはプリンターが待機中である必要があります。", "베드 온도를 변경하려면 프린터가 대기 상태여야 합니다.",
+        "Drukarka musi być bezczynna, aby zmienić temperaturę stołu.", "A impressora deve estar ociosa para alterar a temperatura da mesa.", "Для изменения температуры стола принтер должен быть в режиме ожидания.", "Для зміни температури столу принтер має бути в режимі очікування.", "更改热床温度时打印机必须处于空闲状态。", "變更熱床溫度時印表機必須處於閒置狀態。",
+    ),
+    "Printer online, no camera frame yet.": (
+        "Drucker online, noch kein Kamerabild.", "Impresora en línea, aún sin imagen de cámara.", "Imprimante en ligne, aucune image reçue.", "Stampante online, nessun fotogramma ancora.", "プリンターはオンラインですが、カメラ映像はまだありません。", "프린터는 온라인이지만 카메라 프레임이 아직 없습니다.",
+        "Drukarka online, brak obrazu z kamery.", "Impressora online, sem imagem da câmera ainda.", "Принтер онлайн, кадр с камеры ещё не получен.", "Принтер онлайн, кадр з камери ще не отримано.", "打印机在线，尚未收到摄像头画面。", "印表機在線，尚未收到攝影機畫面。",
+    ),
+    "Printer online, waiting for first camera frame…": (
+        "Drucker online, warte auf erstes Kamerabild…", "Impresora en línea, esperando la primera imagen…", "Imprimante en ligne, en attente de la première image…", "Stampante online, in attesa del primo fotogramma…", "プリンターはオンライン、最初のカメラ映像を待機中…", "프린터 온라인, 첫 번째 카메라 프레임 대기 중…",
+        "Drukarka online, oczekiwanie na pierwszą klatkę…", "Impressora online, aguardando o primeiro quadro…", "Принтер онлайн, ожидание первого кадра с камеры…", "Принтер онлайн, очікування першого кадру з камери…", "打印机在线，正在等待首帧画面…", "印表機在線，正在等待首張畫面…",
+    ),
+    "Readings delayed — refresh before controlling the print.": (
+        "Messwerte verzögert — vor Steuerung aktualisieren.", "Lecturas retrasadas — actualiza antes de controlar la impresión.", "Mesures retardées — actualisez avant de contrôler.", "Letture in ritardo — aggiorna prima di controllare la stampa.", "測定値が遅延しています — 操作前に更新してください。", "측정값 지연 — 제어하기 전에 새로고침하세요.",
+        "Opóźnione odczyty — odśwież przed sterowaniem drukiem.", "Leituras atrasadas — atualize antes de controlar a impressão.", "Показания устарели — обновите перед управлением печатью.", "Показники застаріли — оновіть перед керуванням друком.", "读数延迟 — 控制打印前请刷新。", "讀數延遲 — 控制列印前請重新整理。",
+    ),
+    "Readings delayed — refresh before starting a print.": (
+        "Messwerte verzögert — vor Druckstart aktualisieren.", "Lecturas retrasadas — actualiza antes de iniciar la impresión.", "Mesures retardées — actualisez avant d’imprimer.", "Letture in ritardo — aggiorna prima di avviare la stampa.", "測定値が遅延しています — 印刷開始前に更新してください。", "측정값 지연 — 인쇄를 시작하기 전에 새로고침하세요.",
+        "Opóźnione odczyty — odśwież przed rozpoczęciem druku.", "Leituras atrasadas — atualize antes de iniciar a impressão.", "Показания устарели — обновите перед запуском печати.", "Показники застаріли — оновіть перед запуском друку.", "读数延迟 — 开始打印前请刷新。", "讀數延遲 — 開始列印前請重新整理。",
+    ),
+    "Select a matching loaded slot for each required filament.": (
+        "Für jedes benötigte Filament einen passenden Slot wählen.", "Selecciona una ranura cargada compatible para cada filamento requerido.", "Sélectionnez un emplacement chargé compatible pour chaque filament requis.", "Seleziona uno slot caricato compatibile per ogni filamento richiesto.", "必要な各フィラメントに一致するスロットを選択してください。", "필요한 각 필라멘트에 맞는 장착 슬롯을 선택하세요.",
+        "Wybierz pasujące gniazdo dla każdego wymaganego filamentu.", "Selecione um slot carregado compatível para cada filamento necessário.", "Выберите подходящий загруженный слот для каждого нужного филамента.", "Виберіть відповідний завантажений слот для кожного потрібного філаменту.", "请为每种所需耗材选择匹配的已装载料槽。", "請為每種所需耗材選擇符合的已裝載料槽。",
+    ),
+    "Target temperature (°C)": (
+        "Zieltemperatur (°C)", "Temperatura objetivo (°C)", "Température cible (°C)", "Temperatura obiettivo (°C)", "目標温度 (°C)", "목표 온도 (°C)",
+        "Temperatura docelowa (°C)", "Temperatura alvo (°C)", "Целевая температура (°C)", "Цільова температура (°C)", "目标温度 (°C)", "目標溫度 (°C)",
+    ),
+    "The printer connection is busy. Close other clients and try again.": (
+        "Druckerverbindung belegt. Andere Clients schließen und erneut versuchen.", "La conexión de la impresora está ocupada. Cierra otros clientes e inténtalo de nuevo.", "La connexion est occupée. Fermez les autres clients et réessayez.", "Connessione stampante occupata. Chiudi altri client e riprova.", "プリンター接続が使用中です。他のクライアントを閉じて再試行してください。", "프린터 연결이 사용 중입니다. 다른 클라이언트를 닫고 다시 시도하세요.",
+        "Połączenie z drukarką jest zajęte. Zamknij inne klienty i spróbuj ponownie.", "A conexão da impressora está ocupada. Feche outros clientes e tente novamente.", "Подключение к принтеру занято. Закройте другие клиенты и повторите попытку.", "Підключення до принтера зайняте. Закрийте інші клієнти та спробуйте ще раз.", "打印机连接正忙，请关闭其他客户端后重试。", "印表機連線正忙，請關閉其他用戶端後重試。",
+    ),
+    "The selected printer changed. Refresh its status and try again.": (
+        "Ausgewählter Drucker geändert. Status aktualisieren und erneut versuchen.", "La impresora seleccionada cambió. Actualiza su estado e inténtalo de nuevo.", "L’imprimante sélectionnée a changé. Actualisez et réessayez.", "La stampante selezionata è cambiata. Aggiorna lo stato e riprova.", "選択されたプリンターが変更されました。状態を更新して再試行してください。", "선택한 프린터가 변경되었습니다. 상태를 새로고침하고 다시 시도하세요.",
+        "Wybrana drukarka się zmieniła. Odśwież stan i spróbuj ponownie.", "A impressora selecionada mudou. Atualize o status e tente novamente.", "Выбранный принтер изменился. Обновите статус и повторите попытку.", "Вибраний принтер змінився. Оновіть статус і спробуйте ще раз.", "所选打印机已更改，请刷新状态后重试。", "所選印表機已變更，請重新整理狀態後重試。",
+    ),
+    "Turn off": (
+        "Ausschalten", "Apagar", "Éteindre", "Spegni", "オフにする", "끄기",
+        "Wyłącz", "Desligar", "Выключить", "Вимкнути", "关闭", "關閉",
+    ),
+    "Waiting for pause confirmation…": (
+        "Warte auf Pausenbestätigung…", "Esperando confirmación de pausa…", "En attente de confirmation de pause…", "In attesa della conferma di pausa…", "一時停止の確認を待機中…", "일시정지 확인 대기 중…",
+        "Oczekiwanie na potwierdzenie pauzy…", "Aguardando confirmação de pausa…", "Ожидание подтверждения паузы…", "Очікування підтвердження паузи…", "正在等待暂停确认…", "正在等待暫停確認…",
+    ),
+    "Printer confirmed the bed target.": (
+        "Drucker hat die Betttemperatur bestätigt.", "La impresora confirmó el objetivo de la cama.", "L’imprimante a confirmé la cible du plateau.", "La stampante ha confermato il target del piatto.", "プリンターがベッド目標温度を確認しました。", "프린터가 베드 목표 온도를 확인했습니다.",
+        "Drukarka potwierdziła temperaturę stołu.", "A impressora confirmou o alvo da mesa.", "Принтер подтвердил целевую температуру стола.", "Принтер підтвердив цільову температуру столу.", "打印机已确认热床目标温度。", "印表機已確認熱床目標溫度。",
+    ),
+    "Command accepted. The printer has not confirmed the bed target.": (
+        "Befehl akzeptiert. Betttemperatur noch nicht bestätigt.", "Comando aceptado. La impresora aún no confirmó el objetivo de la cama.", "Commande acceptée. La cible du plateau n’est pas encore confirmée.", "Comando accettato. Target del piatto non ancora confermato.", "コマンドを受け付けましたが、ベッド目標温度はまだ確認されていません。", "명령이 수락되었지만 베드 목표 온도가 아직 확인되지 않았습니다.",
+        "Polecenie przyjęte. Drukarka nie potwierdziła temperatury stołu.", "Comando aceito. A impressora ainda não confirmou o alvo da mesa.", "Команда принята. Принтер ещё не подтвердил температуру стола.", "Команду прийнято. Принтер ще не підтвердив температуру столу.", "命令已接受，打印机尚未确认热床目标温度。", "命令已接受，印表機尚未確認熱床目標溫度。",
+    ),
+    "Axis position unavailable. Manual move blocked because travel limits cannot be checked.": (
+        "Achsposition nicht verfügbar. Bewegung blockiert, da Verfahrwege nicht geprüft werden können.", "Posición del eje no disponible. Movimiento bloqueado al no poder verificar los límites.", "Position d’axe indisponible. Déplacement bloqué car les limites ne peuvent être vérifiées.", "Posizione asse non disponibile. Movimento bloccato perché i limiti non sono verificabili.", "軸位置が取得できないため、移動範囲を確認できず手動移動をブロックしました。", "축 위치를 알 수 없어 이동 범위를 확인할 수 없으므로 수동 이동이 차단되었습니다.",
+        "Pozycja osi niedostępna. Ruch zablokowany, bo nie można sprawdzić limitów.", "Posição do eixo indisponível. Movimento bloqueado pois os limites não podem ser verificados.", "Позиция оси недоступна. Перемещение заблокировано: невозможно проверить границы хода.", "Позиція осі недоступна. Переміщення заблоковано: неможливо перевірити межі ходу.", "轴位置不可用，无法检查行程限制，已阻止手动移动。", "軸位置無法取得，無法檢查行程限制，已阻止手動移動。",
     ),
 }
 
