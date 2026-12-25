@@ -2075,14 +2075,30 @@ function openBedDialog() {
   el('bedTempOff').disabled = !lastBedControl.canOff;
   el('bedTempStatus').textContent = lastBedControl.canHeat ? ''
     : lastBedControl.reason === 'error' ? t("Clear the printer error before heating the bed.")
+    : (lastBedControl.reason === 'no_http' || lastBedControl.reason === 'conflict') ? t("Check the printer status before heating the bed.")
     : t("Printer must be idle to change the bed temperature.");
   el('bedTempDialog').showModal();
 }
 async function submitBedTemperature(value) {
   if (bedPending) return;
+  const age = typeof readingAge === 'function' ? readingAge(lastObservation) : null;
+  const stale = (typeof statusAvailable !== 'undefined' && !statusAvailable) || (age != null && age > maxReadingAge);
+  if (stale || !lastBedControl) {
+    el('applyBedTemp').disabled = el('bedTempOff').disabled = true;
+    el('bedTempStatus').textContent = t("Readings delayed — refresh before controlling the print.");
+    return;
+  }
   const current = fleetPrinters.find(item => item.current)?.host || '';
   if ((bedDialogHost && current && current !== bedDialogHost) || (bedDialogSerial && lastStatusSerial && lastStatusSerial !== bedDialogSerial)) {
     el('bedTempStatus').textContent = t("The selected printer changed. Refresh its status and try again.");
+    return;
+  }
+  if (value === 0 ? !lastBedControl.canOff : !lastBedControl.canHeat) {
+    el('bedTempStatus').textContent = lastBedControl.reason === 'error'
+      ? t("Clear the printer error before heating the bed.")
+      : (lastBedControl.reason === 'no_http' || lastBedControl.reason === 'conflict')
+        ? t("Check the printer status before heating the bed.")
+        : t("Printer must be idle to change the bed temperature.");
     return;
   }
   const maxTemp = lastBedControl?.maxTemp ?? 100;
@@ -2120,6 +2136,10 @@ if (el('bedTempOff')) el('bedTempOff').onclick = () => submitBedTemperature(0);
 if (el('bedTempForm')) el('bedTempForm').onsubmit = event => {
   event.preventDefault();
   const raw = el('bedTempInput').value.trim();
+  if (raw === '0') {
+    el('bedTempStatus').textContent = t("Use Turn off to disable bed heating.");
+    return;
+  }
   submitBedTemperature(/^\d+$/.test(raw) ? Number(raw) : NaN);
 };
 el('quickLight').onclick = () => el('cameraLight').click();
@@ -3454,7 +3474,10 @@ function updateBedButton() {
   button.disabled = !allowed;
   if (!lastBedControl) button.title = t("Bed temperature control is unavailable on this printer.");
   else if (stale) button.title = t("Readings delayed");
-  else if (!lastBedControl.canOff && !lastBedControl.canHeat) button.title = t("Printer must be idle to change the bed temperature.");
+  else if (!lastBedControl.canOff && !lastBedControl.canHeat)
+    button.title = (lastBedControl.reason === 'no_http' || lastBedControl.reason === 'conflict')
+      ? t("Check the printer status before heating the bed.")
+      : t("Printer must be idle to change the bed temperature.");
   else button.title = t("Set bed temperature");
 }
 async function updateStatus() {
@@ -3709,7 +3732,9 @@ async function sendManual(key) {
   renderManual();
   try {
     const timeout = key === 'home' ? 45000 : 15000;
-    const data = await postLocal('action', endpoint('/action'), {action:'manual/' + key}, timeout);
+    const payload = {action:'manual/' + key};
+    if (typeof lastStatusSerial === 'string' && lastStatusSerial) payload.serial = lastStatusSerial;
+    const data = await postLocal('action', endpoint('/action'), payload, timeout);
     if (!isCalibration) {
       manualFeedback = t("{command} · Accepted", {command:manualLabel(key)});
       feedbackTimer = setTimeout(() => { manualFeedback = ''; manualDetail = ''; renderManual(); }, 3000);
@@ -6513,16 +6538,37 @@ def bed_control(detail, state, tcp_model="", *, tcp_idle_after_cancel=False):
     if not family or family not in BED_MAX_TEMP or (tcp and tcp != family):
         return None
     transport = "tcp" if family == "5m" and tcp == "5m" else "http"
-    if transport == "http" and not detail:
-        return None
-    error = printer_error_code(detail or {})
-    idle = tcp_idle_after_cancel or (
-        state in {"READY", "IDLE"}
-        and (transport == "tcp" or str((detail or {}).get("status", "")).strip().upper() in {"READY", "IDLE"})
-    )
+    if not detail:
+        if transport == "http":
+            return None
+        # Without HTTP /detail we cannot verify printer error state or detect TCP/HTTP conflicts.
+        return {
+            "maxTemp": BED_MAX_TEMP[family],
+            "minTemp": BED_MIN_TEMP,
+            "transport": transport,
+            "family": family,
+            "canHeat": False,
+            "canOff": False,
+            "reason": "no_http",
+            "errorCode": "",
+        }
+    error = printer_error_code(detail)
+    http_status = str(detail.get("status", "")).strip().upper()
+    http_idle = http_status in {"READY", "IDLE"}
+    tcp_idle = state in {"READY", "IDLE"}
+    if tcp_idle_after_cancel:
+        idle = True
+        conflict = False
+    elif transport == "tcp":
+        # Require both TCP and HTTP to agree on idle so a stale READY never enables heating mid-print.
+        conflict = tcp_idle and bool(http_status) and not http_idle
+        idle = tcp_idle and http_idle
+    else:
+        conflict = False
+        idle = tcp_idle and http_idle
     can_off = bool(idle)
     can_heat = bool(idle and not error)
-    reason = "" if can_heat else ("error" if error else "not_idle")
+    reason = "" if can_heat else ("error" if error else ("conflict" if conflict else "not_idle"))
     return {
         "maxTemp": BED_MAX_TEMP[family],
         "minTemp": BED_MIN_TEMP,
@@ -6539,10 +6585,35 @@ def bed_temperature_payload(target, family):
     if family not in BED_MAX_TEMP or type(target) is not int or (target != 0 and not BED_MIN_TEMP <= target <= BED_MAX_TEMP[family]):
         raise ValueError("Unsupported bed target.")
     platform = -100 if target == 0 else target
+    # Sentinel contract per Parallel-7/flashforge-api-docs:
+    # - Creator 5 (endpoints_creator5_1.9.2.yaml): nozzles MUST have len 4; negative = ignore; platform/chamber -100 = off, -200 = ignore.
+    # - 5M/AD5X HTTP (endpoints_5m_3.2.7.yaml): rightNozzle/leftNozzle/platform/chamber -100 = off, -200 = ignore.
     if family == "creator":
-        # Creator 5 firmware requires nozzles length 4; negative sentinels leave every nozzle and chamber unchanged.
         return {"cmd": "temperatureCtl_cmd", "args": {"platform": platform, "nozzles": [-200, -200, -200, -200], "chamber": -200}}
     return {"cmd": "temperatureCtl_cmd", "args": {"platform": platform, "rightNozzle": -200, "leftNozzle": -200, "chamber": -200}}
+
+
+def _neighbor_heater_targets(detail):
+    nozzles = detail.get("nozzleTargetTemps")
+    tool_targets = [detail_number({i: v}, i, 0, 500) for i, v in enumerate(nozzles[:4])] if isinstance(nozzles, list) else []
+    return {
+        "right": detail_number(detail, "rightTargetTemp", 0, 500),
+        "left": detail_number(detail, "leftTargetTemp", 0, 500),
+        "chamber": detail_number(detail, "chamberTargetTemp", 0, 150),
+        "nozzles": tool_targets,
+    }
+
+
+def _neighbor_targets_changed(before, after):
+    if before is None:
+        return False
+    for key in ("right", "left", "chamber"):
+        if before[key] is not None and after[key] is not None and after[key] != before[key]:
+            return True
+    for old_val, new_val in zip(before["nozzles"], after["nozzles"]):
+        if old_val is not None and new_val is not None and new_val != old_val:
+            return True
+    return False
 
 
 def _mark_cleanup_failed(action_error, cleanup_error):
@@ -8915,7 +8986,10 @@ class MonitorHandler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeError):
             self.reply_json({"error": "Invalid request."}, 400)
             return
-        command = payload.get("action") if isinstance(payload, dict) else None
+        if not isinstance(payload, dict):
+            self.reply_json({"error": "Invalid request."}, 400)
+            return
+        command = payload.get("action")
         act = getattr(self.server, "act", None)
         if act is None:
             self.reply_json({"error": "Printer control is unavailable."}, 503)
@@ -9890,6 +9964,8 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
         serial = current["info"].get("serial") or ""
         if expected_serial and serial != expected_serial:
             raise ValueError("The selected printer changed. Refresh its status and try again.")
+        if not serial:
+            raise ValueError("Printer serial number unavailable.")
         if entry["serial"] and entry["serial"] != serial:
             raise ValueError("Check the printer serial number and CheckCode.")
         control = current.get("bedControl")
@@ -9900,10 +9976,14 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
             raise ValueError(f"Bed temperature must be 0 or between {BED_MIN_TEMP} and {control['maxTemp']} °C.")
         if target == 0:
             if not control["canOff"]:
+                if control["reason"] in ("no_http", "conflict"):
+                    raise ValueError("Check the printer status before heating the bed.")
                 raise ValueError("Printer must be idle to change the bed temperature.")
         elif not control["canHeat"]:
             if control["reason"] == "error":
                 raise ValueError("Clear the printer error before heating the bed.")
+            if control["reason"] in ("no_http", "conflict"):
+                raise ValueError("Check the printer status before heating the bed.")
             raise ValueError("Printer must be idle to change the bed temperature.")
         if self._server.upload_active() or self._server.stopping.is_set():
             raise UploadInProgress
@@ -9919,8 +9999,10 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                         temps = {**monitor.latest.get("temperatures", {}), "bedTarget": float(target)}
                         monitor.latest = {**monitor.latest, "bedTarget": float(target), "temperatures": temps}
             return result
-        if not serial or not entry["code"]:
+        if not entry["code"]:
             raise ValueError("Check the printer serial number and CheckCode.")
+        baseline_detail = read_http_detail(host, serial, entry["code"])
+        baseline_targets = _neighbor_heater_targets(baseline_detail) if baseline_detail else None
         payload = bed_temperature_payload(target, family)
         printer_api(host, serial, entry["code"], "/control", {"payload": payload})
         monitor.next_due = 0
@@ -9932,6 +10014,8 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
             detail = read_http_detail(host, serial, entry["code"])
             reported = detail_number(detail, "platTargetTemp", 0, 200)
             if reported is not None and reported == float(target):
+                if _neighbor_targets_changed(baseline_targets, _neighbor_heater_targets(detail)):
+                    return CommandResult("Bed target changed, but another heater target also changed. Check Printer Readings.", "unconfirmed")
                 with monitor.state_lock:
                     if monitor.latest:
                         temps = {**monitor.latest.get("temperatures", {}), "bedTarget": float(target)}
@@ -15575,6 +15659,14 @@ EXTENDED_MESSAGES = {
     "Axis position unavailable. Manual move blocked because travel limits cannot be checked.": (
         "Achsposition nicht verfügbar. Bewegung blockiert, da Verfahrwege nicht geprüft werden können.", "Posición del eje no disponible. Movimiento bloqueado al no poder verificar los límites.", "Position d’axe indisponible. Déplacement bloqué car les limites ne peuvent être vérifiées.", "Posizione asse non disponibile. Movimento bloccato perché i limiti non sono verificabili.", "軸位置が取得できないため、移動範囲を確認できず手動移動をブロックしました。", "축 위치를 알 수 없어 이동 범위를 확인할 수 없으므로 수동 이동이 차단되었습니다.",
         "Pozycja osi niedostępna. Ruch zablokowany, bo nie można sprawdzić limitów.", "Posição do eixo indisponível. Movimento bloqueado pois os limites não podem ser verificados.", "Позиция оси недоступна. Перемещение заблокировано: невозможно проверить границы хода.", "Позиція осі недоступна. Переміщення заблоковано: неможливо перевірити межі ходу.", "轴位置不可用，无法检查行程限制，已阻止手动移动。", "軸位置無法取得，無法檢查行程限制，已阻止手動移動。",
+    ),
+    "Check the printer status before heating the bed.": (
+        "Druckerstatus vor dem Heizen des Betts prüfen.", "Comprueba el estado de la impresora antes de calentar la cama.", "Vérifiez l’état de l’imprimante avant de chauffer le plateau.", "Controlla lo stato della stampante prima di riscaldare il piatto.", "ベッドを加熱する前にプリンターの状態を確認してください。", "베드를 가열하기 전에 프린터 상태를 확인하세요.",
+        "Sprawdź stan drukarki przed nagrzaniem stołu.", "Verifique o status da impressora antes de aquecer a mesa.", "Проверьте статус принтера перед нагревом стола.", "Перевірте статус принтера перед нагрівом столу.", "加热热床前请先检查打印机状态。", "加熱熱床前請先檢查印表機狀態。",
+    ),
+    "Use Turn off to disable bed heating.": (
+        "Zum Ausschalten des Betts „Ausschalten“ verwenden.", "Usa Apagar para desactivar la calefacción de la cama.", "Utilisez Éteindre pour couper le chauffage du plateau.", "Usa Spegni per disattivare il riscaldamento del piatto.", "ベッド加熱をオフにするには「オフにする」を使用してください。", "베드 가열을 끄려면 끄기 버튼을 사용하세요.",
+        "Użyj Wyłącz, aby wyłączyć grzanie stołu.", "Use Desligar para desativar o aquecimento da mesa.", "Для отключения нагрева стола используйте кнопку «Выключить».", "Для вимкнення нагріву столу використовуйте кнопку «Вимкнути».", "请使用“关闭”按钮停止热床加热。", "請使用「關閉」按鈕停止熱床加熱。",
     ),
 }
 
