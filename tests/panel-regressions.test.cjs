@@ -430,3 +430,92 @@ test('repeat print dialog blocks confirmation when a required filament slot is u
   assert.equal(nodes.confirmPrint.disabled, true);
   assert.match(nodes.printSlotHint.textContent, /No loaded slot matches/);
 });
+
+test('readPrintSource keeps Confirm disabled when requirements have no matching slot', async () => {
+  const ids = ['sourceStatus','useSavedSource','sourceFile','sourceHelp','printSlots','printSlotHint','confirmPrint','printDialog'];
+  const nodes = Object.fromEntries(ids.map(id => [id, {}]));
+  nodes.printDialog.open = true;
+  nodes.printSlots.replaceChildren = () => {};
+  nodes.printSlots.querySelectorAll = () => [{required:true, value:'', options:[{value:''}]}];
+  const context = panelContext({
+    document:{createElement:()=>({dataset:{}, options:[{textContent:''}], add(opt){this.options.push(opt);}, append(){}, setAttribute(){}})},
+    el:id=>nodes[id], lastSlots:[], printOptions:{family:'creator', slots:[]},
+    selectedFile:{printer:'192.0.2.10', id:'a'.repeat(32)},
+    endpoint:()=>new URL('http://localhost/print-source'),
+    AbortSignal,
+    fetch:async()=>({ok:true, json:async()=>({token:'tok', requirements:[{toolId:0, materialName:'PLA'}]})}),
+  });
+  vm.runInContext('let sourceRevision = 0, sourceToken = "";' +
+    section('function syncPrintConfirmState', 'el(\'sourceFile\').onchange'), context);
+  await context.readPrintSource({name:'part.3mf'});
+  assert.equal(nodes.confirmPrint.disabled, true);
+  assert.match(nodes.printSlotHint.textContent, /No loaded slot matches/);
+});
+
+test('open bed dialog blocks submit after disconnect and rejects 0 via Apply', async () => {
+  const ids = ['bedSetButton','bedTempDialog','bedTempPrinter','bedTempCurrent','bedPresets','bedTempInput',
+    'bedTempStatus','applyBedTemp','bedTempOff','dismissBedTemp','bedTempForm'];
+  const nodes = Object.fromEntries(ids.map(id => [id, {}]));
+  nodes.bedPresets.replaceChildren = () => {};
+  nodes.bedTempDialog.showModal = () => { nodes.bedTempDialog.open = true; };
+  nodes.bedTempDialog.close = () => { nodes.bedTempDialog.open = false; };
+  let calls = 0;
+  const context = panelContext({
+    document:{createElement:()=>({})},
+    el:id=>nodes[id], celsius:v=>v + ' °C', endpoint:()=>new URL('http://localhost/action'),
+    readingAge:()=>0, lastObservation:0, maxReadingAge:30, statusAvailable:true,
+    fleetPrinters:[{current:true, host:'192.0.2.10', name:'5M', serialSuffix:'AAA111'}],
+    lastBedControl:{maxTemp:100, minTemp:30, canHeat:true, canOff:true, reason:''},
+    lastStatusSerial:'SN-AAA111', lastBedActual:25, lastBedTarget:0, bedPending:false,
+    currentPrinterIdentity:()=>'5M', updateBedButton(){}, updateStatus:async()=>{},
+    postLocal:async()=>{ calls++; return {state:'ok', outcome:'confirmed'}; },
+  });
+  vm.runInContext(section('let bedDialogHost =', "el('quickLight').onclick"), context);
+  context.openBedDialog();
+  nodes.bedTempInput.value = '0';
+  nodes.bedTempForm.onsubmit({preventDefault(){}});
+  assert.equal(calls, 0);
+  assert.match(nodes.bedTempStatus.textContent, /Turn off/);
+  context.statusAvailable = false;
+  context.lastBedControl = null;
+  await context.submitBedTemperature(60);
+  assert.equal(calls, 0);
+  assert.equal(nodes.applyBedTemp.disabled, true);
+  assert.equal(nodes.bedTempOff.disabled, true);
+});
+
+test('sendManual includes lastStatusSerial in action payload', async () => {
+  const nodes = Object.fromEntries(['calibrationStatus','calibrationProgress','calibrationMessage','manualPanel','manualActivity','manualState','manualHomeNotice','manualResult','manualBody','manualTimer','zPart','xyPosition','zPosition'].map(id=>[id,{}]));
+  nodes.manualTimer.dataset = {};
+  nodes.jogStep = {querySelector:()=>({value:'1'})};
+  nodes.manualBody.querySelectorAll = () => [];
+  let sentPayload;
+  const context = panelContext({
+    el:id=>nodes[id], endpoint:p=>p, updateStatus:async()=>{}, setTimeout(){}, clearTimeout(){},
+    lastStatusSerial:'SN-EXPECTED',
+    postLocal:async(_route, _url, payload)=>{ sentPayload = payload; return {state:'Move sent to the printer.'}; },
+  });
+  vm.runInContext(section('let manual =', 'manualBody.onclick'), context);
+  vm.runInContext("manual = {groups:['motion'], allowed:['x+1']}", context);
+  await context.sendManual('x+1');
+  assert.deepEqual(JSON.parse(JSON.stringify(sentPayload)), {action:'manual/x+1', serial:'SN-EXPECTED'});
+});
+
+test('managed camera timeout checks live statusAvailable at timeout time', async () => {
+  let timeoutFn;
+  const messages = [];
+  const context = panelContext({
+    cameraSession:null, AbortController, cameraOnPrint:{checked:false}, statusAvailable:true,
+    cameraFrame:null, cameraTimeout:0, cameraStatus:{},
+    rememberCamera(){}, showCameraConnection(){}, setCameraBanner(_p, m){ messages.push(m); },
+    stopCamera(m){ messages.push('STOP:' + m); },
+    clearTimeout(){}, setTimeout(fn){ timeoutFn = fn; return 1; },
+    endpoint:p=>p, readCameraFrames:()=>new Promise(()=>{}),
+  });
+  vm.runInContext(section('async function startManagedCamera', 'function syncCameraView'), context);
+  context.startManagedCamera();
+  context.statusAvailable = false;
+  timeoutFn();
+  assert.ok(messages.at(-1).includes('No camera frame received'));
+  assert.ok(!messages.at(-1).includes('Printer online'));
+});

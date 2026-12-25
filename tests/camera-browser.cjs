@@ -467,7 +467,7 @@ async function main() {
     await page.waitForFunction(() => document.querySelector('#cameraUrl').disabled);
     await cameraSettings.getByRole('button', {name:'Connect', exact:true}).click();
     await monitorCamera.locator('#cameraSnapshot').waitFor({state:'attached'});
-    await page.waitForFunction(() => !document.querySelector('#camera').hidden);
+    await page.waitForFunction(() => !document.querySelector('#cameraImage').hidden);
     await cameraSettings.getByRole('button', {name:'Close', exact:true}).click();
     assert.ok(await jobPanel.evaluate(panel => {
       const outer = panel.parentElement.getBoundingClientRect();

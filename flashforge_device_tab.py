@@ -5899,6 +5899,7 @@ ERROR_TEMPLATES = (
     "The current job changed before {command} could be confirmed.",
     "Printer did not confirm {command}. Last reported state: {state}.",
     "Printer must be idle. {reason}",
+    "Bed temperature must be 0 or between {minimum} and {maximum} °C.",
 )
 
 ERROR_PATTERNS = tuple(
@@ -5911,6 +5912,10 @@ def translate_error(language, message):
     catalog = TRANSLATIONS.get(language, {})
     if not catalog or not isinstance(message, str):
         return message
+    cleanup_suffix = " Control release (M602) also failed."
+    if message.endswith(cleanup_suffix):
+        base = message[: -len(cleanup_suffix)]
+        return translate_error(language, base) + " " + catalog.get(cleanup_suffix.strip(), cleanup_suffix.strip())
     if message in catalog:
         return catalog[message]
     for pattern, template in ERROR_PATTERNS:
@@ -15689,6 +15694,34 @@ EXTENDED_MESSAGES = {
     "Use Turn off to disable bed heating.": (
         "Zum Ausschalten des Betts „Ausschalten“ verwenden.", "Usa Apagar para desactivar la calefacción de la cama.", "Utilisez Éteindre pour couper le chauffage du plateau.", "Usa Spegni per disattivare il riscaldamento del piatto.", "ベッド加熱をオフにするには「オフにする」を使用してください。", "베드 가열을 끄려면 끄기 버튼을 사용하세요.",
         "Użyj Wyłącz, aby wyłączyć grzanie stołu.", "Use Desligar para desativar o aquecimento da mesa.", "Для отключения нагрева стола используйте кнопку «Выключить».", "Для вимкнення нагріву столу використовуйте кнопку «Вимкнути».", "请使用“关闭”按钮停止热床加热。", "請使用「關閉」按鈕停止熱床加熱。",
+    ),
+    "Bed temperature must be 0 or between {minimum} and {maximum} °C.": (
+        "Betttemperatur muss 0 oder zwischen {minimum} und {maximum} °C liegen.", "La temperatura de la cama debe ser 0 o entre {minimum} y {maximum} °C.", "La température du plateau doit être 0 ou entre {minimum} et {maximum} °C.", "La temperatura del piatto deve essere 0 o tra {minimum} e {maximum} °C.", "ベッド温度は 0 または {minimum}〜{maximum} °C にしてください。", "베드 온도는 0 또는 {minimum}~{maximum} °C여야 합니다.",
+        "Temperatura stołu musi wynosić 0 lub mieścić się w zakresie {minimum}–{maximum} °C.", "A temperatura da mesa deve ser 0 ou entre {minimum} e {maximum} °C.", "Температура стола должна быть 0 или от {minimum} до {maximum} °C.", "Температура столу має бути 0 або від {minimum} до {maximum} °C.", "热床温度必须为 0 或在 {minimum} 至 {maximum} °C 之间。", "熱床溫度必須為 0 或在 {minimum} 至 {maximum} °C 之間。",
+    ),
+    "Control release (M602) also failed.": (
+        "Steuerungsfreigabe (M602) ist ebenfalls fehlgeschlagen.", "También falló la liberación del control (M602).", "La libération du contrôle (M602) a également échoué.", "Anche il rilascio del controllo (M602) non è riuscito.", "制御の解放（M602）にも失敗しました。", "제어 해제(M602)에도 실패했습니다.",
+        "Zwolnienie sterowania (M602) również nie powiodło się.", "A liberação do controle (M602) também falhou.", "Освобождение управления (M602) также не удалось.", "Звільнення керування (M602) також не вдалося.", "释放控制（M602）也失败了。", "釋放控制（M602）也失敗了。",
+    ),
+    "Command sent. Failed to release printer control (M602).": (
+        "Befehl gesendet. Steuerungsfreigabe (M602) fehlgeschlagen.", "Comando enviado. No se pudo liberar el control (M602).", "Commande envoyée. Échec de la libération du contrôle (M602).", "Comando inviato. Impossibile rilasciare il controllo (M602).", "コマンドは送信されましたが、制御の解放（M602）に失敗しました。", "명령을 보냈지만 제어 해제(M602)에 실패했습니다.",
+        "Polecenie wysłane. Nie udało się zwolnić sterowania (M602).", "Comando enviado. Falha ao liberar o controle (M602).", "Команда отправлена, но не удалось освободить управление (M602).", "Команду надіслано, але не вдалося звільнити керування (M602).", "命令已发送，但释放控制（M602）失败。", "命令已傳送，但釋放控制（M602）失敗。",
+    ),
+    "Print requested. Failed to release printer control (M602).": (
+        "Druck angefordert. Steuerungsfreigabe (M602) fehlgeschlagen.", "Impresión solicitada. No se pudo liberar el control (M602).", "Impression demandée. Échec de la libération du contrôle (M602).", "Stampa richiesta. Impossibile rilasciare il controllo (M602).", "印刷を要求しましたが、制御の解放（M602）に失敗しました。", "인쇄를 요청했지만 제어 해제(M602)에 실패했습니다.",
+        "Żądano wydruku. Nie udało się zwolnić sterowania (M602).", "Impressão solicitada. Falha ao liberar o controle (M602).", "Печать запрошена, но не удалось освободить управление (M602).", "Друк запитано, але не вдалося звільнити керування (M602).", "已请求打印，但释放控制（M602）失败。", "已要求列印，但釋放控制（M602）失敗。",
+    ),
+    "Readings are delayed. Refresh printer status and try again.": (
+        "Messwerte verzögert. Druckerstatus aktualisieren und erneut versuchen.", "Las lecturas están retrasadas. Actualiza el estado y reintenta.", "Mesures retardées. Actualisez l’état et réessayez.", "Letture in ritardo. Aggiorna lo stato e riprova.", "測定値が遅延しています。プリンター状態を更新して再試行してください。", "측정값이 지연되었습니다. 프린터 상태를 새로고침하고 다시 시도하세요.",
+        "Opóźnione odczyty. Odśwież stan drukarki i spróbuj ponownie.", "Leituras atrasadas. Atualize o status da impressora e tente novamente.", "Показания устарели. Обновите статус принтера и повторите попытку.", "Показники застаріли. Оновіть статус принтера та спробуйте ще раз.", "读数已延迟，请刷新打印机状态后重试。", "讀數已延遲，請重新整理印表機狀態後重試。",
+    ),
+    "Bed target changed, but another heater target also changed. Check Printer Readings.": (
+        "Bettziel geändert, aber eine andere Heizung wurde ebenfalls geändert. Messwerte prüfen.", "El objetivo de la cama cambió, pero también otro calentador. Revisa las lecturas.", "La cible du plateau a changé, mais une autre cible a aussi bougé. Vérifiez les mesures.", "Obiettivo piatto cambiato, ma è cambiato anche un altro riscaldatore. Controlla le letture.", "ベッド目標は変更されましたが、他のヒーター目標も変わりました。測定値を確認してください。", "베드 목표가 변경되었지만 다른 히터 목표도 변경되었습니다. 측정값을 확인하세요.",
+        "Cel stołu zmieniony, ale zmieniła się też inna grzałka. Sprawdź odczyty.", "O alvo da mesa mudou, mas outro aquecedor também mudou. Verifique as leituras.", "Цель стола изменилась, но изменилась и цель другого нагревателя. Проверьте показания.", "Ціль столу змінилася, але змінилася й ціль іншого нагрівача. Перевірте показники.", "热床目标已改变，但其他加热器目标也发生变化。请检查读数。", "熱床目標已變更，但其他加熱器目標也發生變化。請檢查讀數。",
+    ),
+    "Printer serial number unavailable.": (
+        "Seriennummer des Druckers nicht verfügbar.", "Número de serie de la impresora no disponible.", "Numéro de série de l’imprimante indisponible.", "Numero di serie della stampante non disponibile.", "プリンターのシリアル番号を取得できません。", "프린터 일련번호를 확인할 수 없습니다.",
+        "Numer seryjny drukarki jest niedostępny.", "Número de série da impressora indisponível.", "Серийный номер принтера недоступен.", "Серійний номер принтера недоступний.", "打印机序列号不可用。", "印表機序號無法取得。",
     ),
 }
 

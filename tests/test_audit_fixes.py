@@ -121,6 +121,61 @@ class BedHeatingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "selected printer changed"):
             service.set_bed_temperature(monitor, entry, 65, expected_serial="SN-OTHER")
 
+    def test_tcp_http_conflict_and_missing_http_block_bed_control(self):
+        for http_state in ("printing", "paused"):
+            with self.subTest(http_state=http_state):
+                ctrl = plugin.bed_control({"model": "Adventurer 5M", "status": http_state}, "READY", "Adventurer 5M")
+                self.assertFalse(ctrl["canHeat"])
+                self.assertFalse(ctrl["canOff"])
+                self.assertEqual(ctrl["reason"], "conflict")
+        missing = plugin.bed_control({}, "READY", "Adventurer 5M")
+        self.assertFalse(missing["canHeat"])
+        self.assertFalse(missing["canOff"])
+        self.assertEqual(missing["reason"], "no_http")
+        after_cancel = plugin.bed_control({"model": "Adventurer 5M", "status": "cancelled"}, "CANCELLED", "Adventurer 5M",
+                                           tcp_idle_after_cancel=True)
+        self.assertTrue(after_cancel["canHeat"])
+        self.assertTrue(after_cancel["canOff"])
+
+    def test_http_bed_heat_flags_side_effect_on_neighbor_heater(self):
+        service = plugin.FlashForgeService()
+        stopping = threading.Event()
+        service._server = SimpleNamespace(upload_active=lambda: False, stopping=stopping)
+        monitor = SimpleNamespace(
+            state_lock=threading.Lock(),
+            next_due=99.0,
+            latest={"bedTarget": 0, "temperatures": {"nozzle": 25, "nozzleTarget": 0, "bed": 24, "bedTarget": 0}},
+            adapter=SimpleNamespace(status=lambda include_details=True: {
+                "state": "READY",
+                "info": {"serial": "SN-C5-001", "model": "Creator 5 Pro"},
+                "bedControl": plugin.bed_control({"pid": "0029", "status": "ready"}, "READY"),
+            }),
+        )
+        entry = {"host": "127.0.0.1", "code": "abc", "serial": "SN-C5-001"}
+        details = iter([
+            {"platTargetTemp": 0, "nozzleTargetTemps": [0, 0, 0, 0], "chamberTargetTemp": 0},
+            {"platTargetTemp": 65, "nozzleTargetTemps": [200, 0, 0, 0], "chamberTargetTemp": 0},
+        ])
+        with patch.object(plugin, "printer_api", return_value={"code": 0}), \
+             patch.object(plugin, "read_http_detail", side_effect=lambda *a: next(details)), \
+             patch.object(stopping, "wait", return_value=False):
+            res = service.set_bed_temperature(monitor, entry, 65, expected_serial="SN-C5-001")
+        self.assertEqual(res.outcome, "unconfirmed")
+        self.assertIn("another heater", str(res))
+
+    def test_tcp_bed_heat_blocks_when_serial_unavailable(self):
+        service = plugin.FlashForgeService()
+        service._server = SimpleNamespace(upload_active=lambda: False, stopping=threading.Event())
+        monitor = SimpleNamespace(
+            adapter=SimpleNamespace(status=lambda include_details=True: {
+                "state": "READY",
+                "info": {"serial": "", "model": "Adventurer 5M"},
+                "bedControl": plugin.bed_control({"model": "Adventurer 5M", "status": "ready"}, "READY", "Adventurer 5M"),
+            }),
+        )
+        with self.assertRaisesRegex(ValueError, "serial number unavailable"):
+            service.set_bed_temperature(monitor, {"host": "127.0.0.1", "code": "c", "serial": ""}, 60)
+
 
 class CleanupAndGatingTests(unittest.TestCase):
     def test_m602_failure_preserves_original_error_and_flags_success_cleanup(self):
@@ -189,6 +244,93 @@ class CleanupAndGatingTests(unittest.TestCase):
                 service.start_stored_file(monitor, entry, file_id, "0", "")
         self.assertTrue(getattr(ctx.exception, "cleanup_failed", False))
 
+    def test_start_stored_file_detects_negative_m602_reply_after_m23(self):
+        service = plugin.FlashForgeService()
+        service._server = SimpleNamespace(upload_active=lambda: False, stopping=threading.Event())
+        file_id = "a" * 32
+        monitor = SimpleNamespace(
+            files={file_id: ("part.gx", b"/user/part.gx")},
+            print_request_until=0,
+            next_due=99.0,
+            adapter=SimpleNamespace(
+                status=lambda include_details=True: {"state": "READY", "active": False, "info": {"model": "Adventurer 3", "serial": "SN3"}},
+                files=lambda: {file_id: ("part.gx", b"/user/part.gx")},
+            ),
+        )
+        entry = {"host": "127.0.0.1", "code": "", "serial": "SN3"}
+
+        def fake_cmd(sock, code, *args):
+            if code == "M601 S1":
+                return "Control Success."
+            if code == "M119":
+                return "MachineStatus: READY\r\n"
+            if code == "M602":
+                return "Error: release failed"
+            return "ok\r\n"
+
+        with patch.object(plugin.socket, "create_connection") as conn, \
+             patch.object(plugin, "command", side_effect=fake_cmd), \
+             patch.object(plugin, "command_reply", return_value=(b"ok\r\n", b"")):
+            conn.return_value.__enter__.return_value = MagicMock()
+            with self.assertRaisesRegex(ValueError, "M602") as ctx:
+                service.start_stored_file(monitor, entry, file_id, "0", "")
+        self.assertTrue(getattr(ctx.exception, "cleanup_failed", False))
+        self.assertTrue(getattr(ctx.exception, "command_sent", False))
+
+    def test_http_action_preserves_cleanup_failed_and_rejects_json_array(self):
+        import urllib.error
+        import urllib.request
+        with tempfile.TemporaryDirectory() as folder:
+            with plugin.LoopbackServer(("127.0.0.1", 0), plugin.MonitorHandler) as server:
+                port = server.server_address[1]
+                server.configure(lambda: {"printers": [{"host": "127.0.0.1"}]}, Path(folder))
+                thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+                thread.start()
+                saved_port = plugin.WEB_PORT
+                plugin.WEB_PORT = port
+                try:
+                    def post(body):
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{port}/127.0.0.1/action",
+                            data=json.dumps(body).encode("utf-8"),
+                            headers={
+                                "Host": f"127.0.0.1:{port}",
+                                "Origin": f"http://127.0.0.1:{port}",
+                                "Content-Type": "application/json",
+                                "X-FlashForge-Tab-Action": "action",
+                            },
+                            method="POST",
+                        )
+                        try:
+                            with urllib.request.urlopen(req, timeout=3) as resp:
+                                return resp.status, json.loads(resp.read())
+                        except urllib.error.HTTPError as err:
+                            return err.code, json.loads(err.read())
+
+                    code, payload = post(["bad"])
+                    self.assertEqual(code, 400)
+                    self.assertIn("error", payload)
+
+                    busy = plugin.ManualAxesBusy("Printer must be idle.")
+                    busy.cleanup_failed = True
+                    server.act = MagicMock(side_effect=busy)
+                    code, payload = post({"action": "manual/x+1"})
+                    self.assertEqual(code, 409)
+                    self.assertEqual(payload["code"], "axes_busy")
+                    self.assertTrue(payload["cleanupFailed"])
+                    self.assertIn("M602", payload["error"])
+
+                    sent_err = ValueError("Print requested. Failed to release printer control (M602).")
+                    sent_err.cleanup_failed = True
+                    sent_err.command_sent = True
+                    server.act = MagicMock(side_effect=sent_err)
+                    code, payload = post({"action": "bed/60"})
+                    self.assertEqual(payload["outcome"], "unconfirmed")
+                    self.assertTrue(payload["cleanupFailed"])
+                finally:
+                    plugin.WEB_PORT = saved_port
+                    server.shutdown()
+
     def test_ad5x_blocks_move_when_axis_position_unavailable(self):
         service = plugin.FlashForgeService()
         stopping = threading.Event()
@@ -248,7 +390,18 @@ class StaleLayerAndBackoffTests(unittest.TestCase):
                 "elapsed": 1200, "info": {"serial": "S1"}}
         new_job = {"active": True, "file": "new.3mf", "state": "PRINTING", "layer": 42, "layerTotal": 80,
                    "percent": 0, "elapsed": 0, "info": {"serial": "S1"}}
-        self.assertIsNone(plugin.guard_stale_layer(new_job, prev)["layer"])
+        poll1 = plugin.guard_stale_layer(new_job, prev)
+        self.assertIsNone(poll1["layer"])
+        poll2 = plugin.guard_stale_layer(new_job, poll1)
+        self.assertIsNone(poll2["layer"])
+        poll3 = plugin.guard_stale_layer(new_job, poll2)
+        self.assertIsNone(poll3["layer"])
+
+        tcp_stale = {"active": True, "file": "new.3mf", "state": "PRINTING", "layer": 42, "layerTotal": 80,
+                     "percent": 52, "elapsed": None, "info": {"serial": "S1"}}
+        tcp_guarded = plugin.guard_stale_layer(tcp_stale, {**prev, "elapsed": None})
+        self.assertIsNone(tcp_guarded["layer"])
+        self.assertIsNone(tcp_guarded["percent"])
 
         heating = {"active": True, "file": "new.3mf", "state": "HEATING", "layer": 12, "layerTotal": 80,
                    "percent": 0, "elapsed": 0, "info": {"serial": "S1"}}
@@ -321,6 +474,22 @@ class NotificationContractTests(unittest.TestCase):
             monitor.latest = {"state": "CANCELLED", "file": "part.3mf"}
             service.notify(monitor)
             self.assertEqual(ui.push_notification.call_count, 1)
+
+
+class TranslationCoverageTests(unittest.TestCase):
+    def test_composite_m602_and_server_errors_translate_cleanly_in_russian(self):
+        composite = plugin.translate_error("ru", "Printer must be idle. Control release (M602) also failed.")
+        self.assertNotIn("Control release", composite)
+        self.assertNotIn("Printer must be idle", composite)
+        self.assertIn("M602", composite)
+
+        delayed = plugin.translate_error("ru", "Readings are delayed. Refresh printer status and try again.")
+        self.assertNotIn("Readings are delayed", delayed)
+
+        bounds = plugin.translate_error("ru", "Bed temperature must be 0 or between 30 and 100 °C.")
+        self.assertIn("30", bounds)
+        self.assertIn("100", bounds)
+        self.assertNotIn("Bed temperature", bounds)
 
 
 class _null_ctx:
