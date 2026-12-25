@@ -4,7 +4,7 @@
 # name = "FlashForge Device Tab"
 # description = "Follow local FlashForge prints in OrcaSlicer's Device or FlashForge tab."
 # author = "Max"
-# version = "1.17.0"
+# version = "1.18.0"
 # ///
 import base64
 import errno
@@ -1935,7 +1935,7 @@ async function diagnose(host) {
     url.searchParams?.set('capabilities','1');
     const data = await postLocal('diagnostics', url);
     if (!current()) return;
-    showInfo(t("Device capabilities"), ['FlashForge Device Tab 1.17.0' + (data.orca ? ' · OrcaSlicer ' + data.orca : ''),
+    showInfo(t("Device capabilities"), ['FlashForge Device Tab 1.18.0' + (data.orca ? ' · OrcaSlicer ' + data.orca : ''),
       [data.model,data.firmware].filter(Boolean).join(' · '),
       t("Transport: {transport}", {transport:data.transport}), t("Status: received"),
       t("Authenticated readings: {availability}", {availability:data.authenticated ? t("available") : t("unavailable")}),
