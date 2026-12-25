@@ -332,6 +332,7 @@ test('stored print confirms the selected printer, file and leveling before sendi
   nodes.printDialog.showModal = () => { opened = true; };
   nodes.printDialog.close = () => { opened = false; };
   const context = panelContext({el:id=>nodes[id], lastSlots:[], endpoint:()=>new URL('http://localhost/action'),
+    lastObservation:0, readingAge:()=>0, maxReadingAge:30, statusAvailable:true, lastStatusSerial:'SN-A',
     fleetPrinters:[{current:true, host:'192.0.2.37'}], selectedPrinter:null,
     postLocal:async (route,url,payload)=>{ request = [route,url.searchParams.get('printer'),payload.action]; },
     updateStatus:async()=>{}});
@@ -340,8 +341,22 @@ test('stored print confirms the selected printer, file and leveling before sendi
   assert.equal(opened,true);
   assert.equal(request,undefined);
   assert.match(nodes.printSelection.textContent,/Test.3mf.*192.0.2.37/);
-  nodes.printLevel.checked=true;
+  context.statusAvailable = false;
   await nodes.printForm.onsubmit({preventDefault(){}});
+  assert.equal(nodes.confirmPrint.disabled,true);
+  assert.equal(request,undefined);
+  context.statusAvailable = true;
+  context.lastStatusSerial = 'SN-B';
+  context.syncPrintConfirmState();
+  assert.equal(nodes.confirmPrint.disabled,true);
+  context.lastStatusSerial = 'SN-A';
+  context.syncPrintConfirmState();
+  assert.equal(nodes.confirmPrint.disabled,false);
+  nodes.printLevel.checked=true;
+  const pending = nodes.printForm.onsubmit({preventDefault(){}});
+  context.syncPrintConfirmState();
+  assert.equal(nodes.confirmPrint.disabled,true);
+  await pending;
   assert.deepEqual(request,['action','192.0.2.37','print/abc/1/']);
   assert.equal(opened,false);
   assert.equal(nodes.filePrintStatus.textContent,'Print requested · Test.3mf');
@@ -424,7 +439,8 @@ test('repeat print dialog blocks confirmation when a required filament slot is u
   const nodes = {printSlotHint:{}, confirmPrint:{}, printSlots:{
     querySelectorAll:()=>[{required:true, value:'', options:[{value:''}]}],
   }};
-  const context = panelContext({el:id=>nodes[id], printOptions:{family:'creator'}, sourceToken:'tok'});
+  const context = panelContext({el:id=>nodes[id], printOptions:{family:'creator'}, sourceToken:'tok',
+    lastObservation:0, readingAge:()=>0, maxReadingAge:30, statusAvailable:true, selectedFile:null, printPending:false});
   vm.runInContext(section('function syncPrintConfirmState', 'function renderPrintSlots'), context);
   context.syncPrintConfirmState();
   assert.equal(nodes.confirmPrint.disabled, true);
@@ -435,10 +451,18 @@ test('readPrintSource keeps Confirm disabled when requirements have no matching 
   const ids = ['sourceStatus','useSavedSource','sourceFile','sourceHelp','printSlots','printSlotHint','confirmPrint','printDialog'];
   const nodes = Object.fromEntries(ids.map(id => [id, {}]));
   nodes.printDialog.open = true;
-  nodes.printSlots.replaceChildren = () => {};
-  nodes.printSlots.querySelectorAll = () => [{required:true, value:'', options:[{value:''}]}];
+  const selects = [];
+  nodes.printSlots.replaceChildren = () => { selects.length = 0; };
+  nodes.printSlots.append = () => {};
+  nodes.printSlots.querySelectorAll = () => selects;
   const context = panelContext({
-    document:{createElement:()=>({dataset:{}, options:[{textContent:''}], add(opt){this.options.push(opt);}, append(){}, setAttribute(){}})},
+    lastObservation:0, readingAge:()=>0, maxReadingAge:30, statusAvailable:true, printPending:false,
+    Option:function(textContent,value){ Object.assign(this,{textContent,value}); },
+    document:{createElement:tag=>{
+      const node = {dataset:{}, options:[], add(opt){this.options.push(opt);}, append(){}};
+      if (tag === 'select') selects.push(node);
+      return node;
+    }},
     el:id=>nodes[id], lastSlots:[], printOptions:{family:'creator', slots:[]},
     selectedFile:{printer:'192.0.2.10', id:'a'.repeat(32)},
     endpoint:()=>new URL('http://localhost/print-source'),
@@ -448,6 +472,8 @@ test('readPrintSource keeps Confirm disabled when requirements have no matching 
   vm.runInContext('let sourceRevision = 0, sourceToken = "";' +
     section('function syncPrintConfirmState', 'el(\'sourceFile\').onchange'), context);
   await context.readPrintSource({name:'part.3mf'});
+  assert.equal(nodes.sourceStatus.textContent, 'part.3mf');
+  assert.equal(selects.length, 1);
   assert.equal(nodes.confirmPrint.disabled, true);
   assert.match(nodes.printSlotHint.textContent, /No loaded slot matches/);
 });
@@ -472,8 +498,10 @@ test('open bed dialog blocks submit after disconnect and rejects 0 via Apply', a
   });
   vm.runInContext(section('let bedDialogHost =', "el('quickLight').onclick"), context);
   context.openBedDialog();
-  nodes.bedTempInput.value = '0';
-  nodes.bedTempForm.onsubmit({preventDefault(){}});
+  for (const value of ['0','00']) {
+    nodes.bedTempInput.value = value;
+    nodes.bedTempForm.onsubmit({preventDefault(){}});
+  }
   assert.equal(calls, 0);
   assert.match(nodes.bedTempStatus.textContent, /Turn off/);
   context.statusAvailable = false;

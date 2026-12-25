@@ -1083,7 +1083,10 @@ async function main() {
     await openDirectSettings.click();
     await directSettings.locator('#cameraUrl').fill(urls.direct);
     await directSettings.getByRole('button', {name:'Connect', exact:true}).click();
-    await direct.waitForFunction(() => !document.querySelector('#camera').hidden);
+    await direct.waitForFunction(() => {
+      const image = document.querySelector('#cameraImage');
+      return !image.hidden && image.naturalWidth > 0;
+    });
     await directSettings.getByRole('button', {name:'Close', exact:true}).click();
     const directSessions = (await stats()).direct_sessions;
     assert.ok(await directCamera.locator('#cameraSnapshot').isHidden());

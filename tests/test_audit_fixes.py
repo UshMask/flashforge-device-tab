@@ -111,7 +111,9 @@ class BedHeatingTests(unittest.TestCase):
             return {"code": 0}
 
         with patch.object(plugin, "printer_api", side_effect=fake_api), \
-             patch.object(plugin, "read_http_detail", return_value={"platTargetTemp": 65}), \
+             patch.object(plugin, "read_http_detail", return_value={
+                 "pid": "0029", "status": "ready", "platTargetTemp": 65,
+                 "nozzleTargetTemps": [200, 0, 0, 0], "chamberTargetTemp": 40}), \
              patch.object(stopping, "wait", return_value=False):
             result = service.set_bed_temperature(monitor, entry, 65, expected_serial="SN-C5-001")
         self.assertEqual(result.outcome, "confirmed")
@@ -152,16 +154,29 @@ class BedHeatingTests(unittest.TestCase):
             }),
         )
         entry = {"host": "127.0.0.1", "code": "abc", "serial": "SN-C5-001"}
-        details = iter([
-            {"platTargetTemp": 0, "nozzleTargetTemps": [0, 0, 0, 0], "chamberTargetTemp": 0},
-            {"platTargetTemp": 65, "nozzleTargetTemps": [200, 0, 0, 0], "chamberTargetTemp": 0},
-        ])
-        with patch.object(plugin, "printer_api", return_value={"code": 0}), \
-             patch.object(plugin, "read_http_detail", side_effect=lambda *a: next(details)), \
-             patch.object(stopping, "wait", return_value=False):
-            res = service.set_bed_temperature(monitor, entry, 65, expected_serial="SN-C5-001")
-        self.assertEqual(res.outcome, "unconfirmed")
-        self.assertIn("another heater", str(res))
+        ready = dict(pid="0029", status="ready", platTargetTemp=0, nozzleTargetTemps=[0]*4, chamberTargetTemp=0)
+        for change in ({"status": "printing"}, {"status": "paused"}, {"errorCode": "E001"},
+                       {"serialNumber": "OTHER"}, {"pid": "0026"}, {"nozzleTargetTemps": [0]*3},
+                       {"chamberTargetTemp": None}, {"status": ""}):
+            with self.subTest(before=change), patch.object(plugin, "printer_api") as api, \
+                 patch.object(plugin, "read_http_detail", return_value={**ready, **change}):
+                with self.assertRaises(ValueError):
+                    service.set_bed_temperature(monitor, entry, 65, expected_serial="SN-C5-001")
+                api.assert_not_called()
+
+        for change in ({"nozzleTargetTemps": [0, 0, 0, 200]}, {"chamberTargetTemp": 50},
+                       {"nozzleTargetTemps": [0]*3}, {"chamberTargetTemp": None}, {"status": "printing"},
+                       {"serialNumber": "OTHER"}, {"pid": "0026"}, {"errorCode": "E001"},
+                       plugin.PrinterAPIError("Missing detail")):
+            after = {**ready, "platTargetTemp": 65, **change} if isinstance(change, dict) else change
+            with self.subTest(after=change), patch.object(plugin, "printer_api") as api, \
+                 patch.object(plugin, "read_http_detail", side_effect=[ready, after]):
+                res = service.set_bed_temperature(monitor, entry, 65, expected_serial="SN-C5-001")
+                self.assertEqual(res.outcome, "unconfirmed")
+                api.assert_called_once()
+                self.assertEqual(monitor.latest["bedTarget"], 0)
+                if isinstance(change, dict) and (change.get("chamberTargetTemp") or 200 in change.get("nozzleTargetTemps", [])):
+                    self.assertIn("another heater", str(res))
 
     def test_tcp_bed_heat_blocks_when_serial_unavailable(self):
         service = plugin.FlashForgeService()
@@ -397,11 +412,18 @@ class StaleLayerAndBackoffTests(unittest.TestCase):
         poll3 = plugin.guard_stale_layer(new_job, poll2)
         self.assertIsNone(poll3["layer"])
 
-        tcp_stale = {"active": True, "file": "new.3mf", "state": "PRINTING", "layer": 42, "layerTotal": 80,
+        tcp_stale = {"active": True, "file": "new.3mf", "state": "PRINTING", "transport": "TCP", "layer": 42, "layerTotal": 80,
                      "percent": 52, "elapsed": None, "info": {"serial": "S1"}}
-        tcp_guarded = plugin.guard_stale_layer(tcp_stale, {**prev, "elapsed": None})
-        self.assertIsNone(tcp_guarded["layer"])
-        self.assertIsNone(tcp_guarded["percent"])
+        tcp_guarded = {**prev, "elapsed": None}
+        for _ in range(3):
+            tcp_guarded = plugin.guard_stale_layer(tcp_stale, tcp_guarded)
+            self.assertIsNone(tcp_guarded["layer"])
+            self.assertIsNone(tcp_guarded["percent"])
+        for progress in ({"elapsed": 12}, {"layer": 2, "percent": 2}, {"layer": 43, "percent": 54}):
+            changed = {**tcp_stale, **progress}
+            self.assertEqual(plugin.guard_stale_layer(changed, tcp_guarded), changed)
+        http = {**tcp_stale, "transport": "HTTP"}
+        self.assertEqual(plugin.guard_stale_layer(http, prev), http)
 
         heating = {"active": True, "file": "new.3mf", "state": "HEATING", "layer": 12, "layerTotal": 80,
                    "percent": 0, "elapsed": 0, "info": {"serial": "S1"}}
@@ -433,9 +455,15 @@ class StaleLayerAndBackoffTests(unittest.TestCase):
                 "elapsed": None, "layer": None,
                 "temperatures": {}, "cameraUrl": "", "info": {"serial": "S1"},
             }
-            monitor.sample(110)
-            self.assertEqual(monitor.consecutive_failures, 0)
-            self.assertEqual(monitor.error_kind, "")
+            for base, scheduled, expected in ((5, 60, 5), (15, 60, 15), (5, 1, 1), (5, 0, 0)):
+                monitor.consecutive_failures = 4
+                monitor.base_poll_interval = base
+                monitor.next_due = 100 + scheduled
+                with patch.object(plugin.time, "monotonic", return_value=100):
+                    monitor.sample(110)
+                self.assertEqual(monitor.next_due, 100 + expected)
+                self.assertEqual(monitor.consecutive_failures, 0)
+                self.assertEqual(monitor.error_kind, "")
 
     def test_fleet_payload_distinguishes_identical_names_with_serial_suffix(self):
         with tempfile.TemporaryDirectory() as folder:

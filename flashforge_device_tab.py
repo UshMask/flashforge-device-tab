@@ -2136,7 +2136,7 @@ if (el('bedTempOff')) el('bedTempOff').onclick = () => submitBedTemperature(0);
 if (el('bedTempForm')) el('bedTempForm').onsubmit = event => {
   event.preventDefault();
   const raw = el('bedTempInput').value.trim();
-  if (raw === '0') {
+  if (/^0+$/.test(raw)) {
     el('bedTempStatus').textContent = t("Use Turn off to disable bed heating.");
     return;
   }
@@ -2167,6 +2167,7 @@ function updateAge() {
   freshness.textContent = display.monitorLayout === 'camera' && age != null
     ? readingTime.format(-age,'second') : freshness.title;
   if (typeof updateBedButton === 'function') updateBedButton();
+  if (el('printDialog').open) syncPrintConfirmState();
   if (age > maxReadingAge && !connectionFailure) {
     el('status').textContent = t("Readings delayed");
     setReadingsSummary(t("Readings delayed"));
@@ -3580,6 +3581,7 @@ async function updateStatus() {
     connectionErrorKind = error.errorKind || '';
     lastBedControl = null;
     updateBedButton();
+    if (el('printDialog').open) syncPrintConfirmState();
     connection.textContent = error.status === 409 ? t("Profile changed") : t("Disconnected");
     setReadingsSummary(error.status === 409 ? t("Profile changed") : t("Readings unavailable"));
     connection.title = error.message;
@@ -3874,7 +3876,7 @@ async function downloadSnapshot() {
 }
 
 let printOptions = null, selectedFile = null, submittedFile = null, submittedUntil = 0, submittedSource = false;
-let sourceRevision = 0, sourceToken = '';
+let sourceRevision = 0, sourceToken = '', printPending = false;
 el('dismissPrint').onclick = () => el('printDialog').close();
 el('printDialog').onclose = () => {
   sourceRevision++;
@@ -3889,17 +3891,18 @@ function syncPrintConfirmState() {
   const noMatch = selects.some(select => select.required && select.options?.length <= 1);
   const anySlotShown = selects.length > 0;
   const noneSelected = anySlotShown && !selects.some(select => select.value);
-  const age = typeof readingAge === 'function' && typeof lastObservation === 'number' ? readingAge(lastObservation) : null;
-  const offline = typeof statusAvailable !== 'undefined' && !statusAvailable;
-  const stale = offline || (typeof maxReadingAge === 'number' && age != null && age > maxReadingAge);
-  const blocked = creatorMissing || missingRequired || noneSelected || stale;
+  const age = readingAge(lastObservation);
+  const stale = !statusAvailable || age == null || age > maxReadingAge;
+  const changed = selectedFile?.serial && selectedFile.serial !== lastStatusSerial;
+  const blocked = printPending || creatorMissing || missingRequired || noneSelected || stale || Boolean(changed);
   el('confirmPrint').disabled = blocked;
   if (hint) {
     let message = '';
     if (stale) message = t("Readings delayed — refresh before starting a print.");
+    else if (changed) message = t("The selected printer changed. Refresh its status and try again.");
     else if (noMatch) message = t("No loaded slot matches the required material.");
     else if (missingRequired || noneSelected) message = t("Select a matching loaded slot for each required filament.");
-    hint.textContent = message;
+    if (hint.textContent !== message) hint.textContent = message;
     hint.hidden = !message;
   }
 }
@@ -4030,6 +4033,7 @@ function openPrint(file) {
 }
 el('printForm').onsubmit = async event => {
   event.preventDefault();
+  syncPrintConfirmState();
   if (el('confirmPrint').disabled) return;
   if (!catalogMatchesPrinter(selectedFile?.printer)) {
     el('printError').textContent = t("Check the selected printer.");
@@ -4040,7 +4044,8 @@ el('printForm').onsubmit = async event => {
   for (const select of selections) mapping[Number(select.dataset.tool)] = select.value || '0';
   const slots = selections.length ? mapping.join('') : '';
   if (slots && /^0+$/.test(slots)) { el('printError').textContent = t("Select the slots used by this file."); return; }
-  el('confirmPrint').disabled = true;
+  printPending = true;
+  syncPrintConfirmState();
   try {
     const file = selectedFile;
     const url = endpoint('/action');
@@ -4056,7 +4061,10 @@ el('printForm').onsubmit = async event => {
     el('printDialog').close();
     await updateStatus();
   } catch (error) { el('printError').textContent = error.message; }
-  finally { syncPrintConfirmState(); }
+  finally {
+    printPending = false;
+    syncPrintConfirmState();
+  }
 };
 let selectedCatalogFile = null;
 function selectCatalogFile(file) {
@@ -6601,27 +6609,43 @@ def bed_temperature_payload(target, family):
     return {"cmd": "temperatureCtl_cmd", "args": {"platform": platform, "rightNozzle": -200, "leftNozzle": -200, "chamber": -200}}
 
 
-def _neighbor_heater_targets(detail):
+def _neighbor_heater_targets(detail, family):
+    """Return comparable targets, or None if a required heater is missing."""
     nozzles = detail.get("nozzleTargetTemps")
-    tool_targets = [detail_number({i: v}, i, 0, 500) for i, v in enumerate(nozzles[:4])] if isinstance(nozzles, list) else []
-    return {
-        "right": detail_number(detail, "rightTargetTemp", 0, 500),
-        "left": detail_number(detail, "leftTargetTemp", 0, 500),
-        "chamber": detail_number(detail, "chamberTargetTemp", 0, 150),
-        "nozzles": tool_targets,
-    }
+    chamber = detail_number(detail, "chamberTargetTemp", 0, 150)
+    if family == "creator":
+        # Creator 5 uses the four tool targets, not the legacy scalar fields.
+        if not isinstance(nozzles, list) or len(nozzles) != 4:
+            return None
+        model = DISCOVERY_MODELS.get(printer_pid(detail.get("pid"))) or detail.get("model")
+        if str(model).strip().lower().endswith("pro") and chamber is None:
+            return None
+        targets = {i: detail_number({i: value}, i, 0, 500) for i, value in enumerate(nozzles)}
+    else:
+        right = detail_number(detail, "rightTargetTemp", 0, 500)
+        if right is None and isinstance(nozzles, list) and nozzles:
+            right = detail_number({"right": nozzles[0]}, "right", 0, 500)
+        targets = {"right": right}
+        left = detail_number(detail, "leftTargetTemp", 0, 500)
+        if left is not None:
+            targets["left"] = left
+    if chamber is not None:
+        targets["chamber"] = chamber
+    return targets if None not in targets.values() else None
 
 
-def _neighbor_targets_changed(before, after):
-    if before is None:
-        return False
-    for key in ("right", "left", "chamber"):
-        if before[key] is not None and after[key] is not None and after[key] != before[key]:
-            return True
-    for old_val, new_val in zip(before["nozzles"], after["nozzles"]):
-        if old_val is not None and new_val is not None and new_val != old_val:
-            return True
-    return False
+def _check_bed_control(control, target):
+    if not control:
+        raise ValueError("Bed temperature control is unavailable on this printer.")
+    if target != 0 and not BED_MIN_TEMP <= target <= control["maxTemp"]:
+        raise ValueError(f"Bed temperature must be 0 or between {BED_MIN_TEMP} and {control['maxTemp']} °C.")
+    if control["canHeat" if target else "canOff"]:
+        return
+    if target and control["reason"] == "error":
+        raise ValueError("Clear the printer error before heating the bed.")
+    if control["reason"] in ("no_http", "conflict"):
+        raise ValueError("Check the printer status before heating the bed.")
+    raise ValueError("Printer must be idle to change the bed temperature.")
 
 
 def _mark_cleanup_failed(action_error, cleanup_error):
@@ -7647,28 +7671,26 @@ def guard_stale_layer(status, previous=None):
         if status.get("layerSuppressed"):
             return {k: v for k, v in status.items() if k != "layerSuppressed"}
         return status
-    state = status.get("state")
     percent = status.get("percent")
     elapsed = status.get("elapsed")
     total = status.get("layerTotal")
     fresh_start = percent in (None, 0) and elapsed in (None, 0)
-    same_valid_job = bool(previous and same_observed_job(previous, status) and not previous.get("layerSuppressed"))
-    if same_valid_job:
+    if (same_observed_job(previous, status) and not previous.get("layerSuppressed")
+            and previous.get("layer") is not None):
         return status
-    suppress = False
-    if state in {"UNZIPPING", "PREPARING", "HEATING"} and fresh_start:
-        suppress = True
-    elif fresh_start:
-        suppress = True
-    elif percent == 0 and total and layer >= total and (elapsed is None or elapsed < 15):
-        suppress = True
-    elif (elapsed is None and previous and previous.get("layer") == layer
-          and (not previous.get("active") or previous.get("file") != status.get("file"))):
-        suppress = True
-    if not suppress:
+    # M27 derives percent from the very layer we are checking. An unchanged
+    # stale pair is not progress, even after the first sample hid both values.
+    derived = (str(status.get("transport", "")).startswith("TCP") and total
+               and percent == min(100, round(layer * 100 / total)))
+    carryover = (derived and elapsed in (None, 0) and previous and (
+        previous.get("layerSuppressed") == layer or
+        (previous.get("layer") == layer and
+         (not previous.get("active") or previous.get("file") != status.get("file")))))
+    stale_end = percent == 0 and total and layer >= total and (elapsed is None or elapsed < 15)
+    if not (fresh_start or stale_end or carryover):
         return status
-    updated = {**status, "layer": None, "layerSuppressed": True}
-    if total and elapsed in (None, 0) and percent == min(100, round(layer * 100 / total)):
+    updated = {**status, "layer": None, "layerSuppressed": layer}
+    if derived:
         updated["percent"] = None
     return updated
 
@@ -7724,6 +7746,7 @@ class PrinterMonitor:
         self.error = "Connecting to the printer…"
         self.error_kind = ""
         self.consecutive_failures = 0
+        self.base_poll_interval = POLL_INTERVAL
         self.permission_denied = False
         self.poll_worker = None
         self.state_lock = threading.Lock()
@@ -7988,6 +8011,9 @@ class PrinterMonitor:
         with self.state_lock:
             self.error = ""
             self.error_kind = ""
+            if self.consecutive_failures:
+                # The scheduler set the deadline before this recovery poll ran.
+                self.next_due = min(getattr(self, "next_due", 0), time.monotonic() + self.base_poll_interval)
             self.consecutive_failures = 0
             status["observedAt"] = now
             if status.get("active") and status.get("file") and status.get("info", {}).get("serial"):
@@ -8539,6 +8565,7 @@ class LoopbackServer(LoopbackHTTPServer):
                             continue
                         priority = self.viewed_host if self.viewed_host in hosts else entries[0]["host"]
                         base_interval = POLL_INTERVAL if entry["host"] == priority or len(entries) <= 3 else IDLE_POLL_INTERVAL
+                        monitor.base_poll_interval = base_interval
                         failures = getattr(monitor, "consecutive_failures", 0)
                         interval = poll_backoff_interval(failures, base_interval) if failures else base_interval
                         if monitor.manual_home_until and not failures:
@@ -10002,22 +10029,8 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
         if entry["serial"] and entry["serial"] != serial:
             raise ValueError("Check the printer serial number and CheckCode.")
         control = current.get("bedControl")
-        if not control:
-            raise ValueError("Bed temperature control is unavailable on this printer.")
+        _check_bed_control(control, target)
         family = control["family"]
-        if target != 0 and not BED_MIN_TEMP <= target <= control["maxTemp"]:
-            raise ValueError(f"Bed temperature must be 0 or between {BED_MIN_TEMP} and {control['maxTemp']} °C.")
-        if target == 0:
-            if not control["canOff"]:
-                if control["reason"] in ("no_http", "conflict"):
-                    raise ValueError("Check the printer status before heating the bed.")
-                raise ValueError("Printer must be idle to change the bed temperature.")
-        elif not control["canHeat"]:
-            if control["reason"] == "error":
-                raise ValueError("Clear the printer error before heating the bed.")
-            if control["reason"] in ("no_http", "conflict"):
-                raise ValueError("Check the printer status before heating the bed.")
-            raise ValueError("Printer must be idle to change the bed temperature.")
         if self._server.upload_active() or self._server.stopping.is_set():
             raise UploadInProgress
         host = entry["host"]
@@ -10035,7 +10048,17 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
         if not entry["code"]:
             raise ValueError("Check the printer serial number and CheckCode.")
         baseline_detail = read_http_detail(host, serial, entry["code"])
-        baseline_targets = _neighbor_heater_targets(baseline_detail) if baseline_detail else None
+        # This second /detail may already describe a different state than status().
+        latest = bed_control(baseline_detail, current["state"])
+        if (not latest or latest["family"] != family
+                or baseline_detail.get("serialNumber", serial) != serial):
+            raise ValueError("The selected printer changed. Refresh its status and try again.")
+        _check_bed_control(latest, target)
+        baseline_targets = _neighbor_heater_targets(baseline_detail, family)
+        if target and baseline_targets is None:
+            raise ValueError("Check the printer status before heating the bed.")
+        if self._server.upload_active() or self._server.stopping.is_set():
+            raise UploadInProgress
         payload = bed_temperature_payload(target, family)
         printer_api(host, serial, entry["code"], "/control", {"payload": payload})
         monitor.next_due = 0
@@ -10044,11 +10067,23 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                 break
             if self._server.upload_active() or self._server.stopping.is_set():
                 break
-            detail = read_http_detail(host, serial, entry["code"])
+            try:
+                detail = read_http_detail(host, serial, entry["code"])
+            except (OSError, PrinterAPIError):
+                break  # /control was already accepted.
+            observed = bed_control(detail, current["state"])
+            if (not observed or observed["family"] != family or detail.get("serialNumber", serial) != serial
+                    or not observed["canHeat" if target else "canOff"]):
+                break
+            neighbors = _neighbor_heater_targets(detail, family)
+            if baseline_targets is None or neighbors is None or neighbors.keys() != baseline_targets.keys():
+                break
             reported = detail_number(detail, "platTargetTemp", 0, 200)
-            if reported is not None and reported == float(target):
-                if _neighbor_targets_changed(baseline_targets, _neighbor_heater_targets(detail)):
+            if neighbors != baseline_targets:
+                if reported == target:
                     return CommandResult("Bed target changed, but another heater target also changed. Check Printer Readings.", "unconfirmed")
+                break
+            if reported is not None and reported == float(target):
                 with monitor.state_lock:
                     if monitor.latest:
                         temps = {**monitor.latest.get("temperatures", {}), "bedTarget": float(target)}
