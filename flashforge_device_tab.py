@@ -3077,9 +3077,11 @@ async function startManagedCamera() {
   setCameraBanner('connecting', waitingMessage);
   const frameTimeout = () => {
     const hadFrame = Boolean(cameraFrame);
-    stopCamera(hadFrame ? t("Camera stream disconnected.") : t("Printer online, no camera frame yet."),
-      false, hadFrame ? 'disconnected' : 'no_frame');
+    const message = hadFrame ? t("Camera stream disconnected.")
+      : statusAvailable ? t("Printer online, no camera frame yet.") : t("No camera frame received. Connect to try again.");
+    stopCamera(message, false, hadFrame ? 'disconnected' : 'no_frame');
   };
+  clearTimeout(cameraTimeout);
   cameraTimeout = setTimeout(frameTimeout, 20000);
   try {
     await readCameraFrames(endpoint('/camera-stream'), session, (blob, url) => {
@@ -3119,6 +3121,7 @@ function syncCameraView() {
 }
 let lastDirectCameraUrl = '';
 function startDirectCamera() {
+  clearTimeout(cameraTimeout);
   lastDirectCameraUrl = directCameraSource;
   cameraImage.src = directCameraSource;
   showCameraConnection(true);
@@ -3887,7 +3890,8 @@ function syncPrintConfirmState() {
   const anySlotShown = selects.length > 0;
   const noneSelected = anySlotShown && !selects.some(select => select.value);
   const age = typeof readingAge === 'function' && typeof lastObservation === 'number' ? readingAge(lastObservation) : null;
-  const stale = typeof maxReadingAge === 'number' && age != null && age > maxReadingAge;
+  const offline = typeof statusAvailable !== 'undefined' && !statusAvailable;
+  const stale = offline || (typeof maxReadingAge === 'number' && age != null && age > maxReadingAge);
   const blocked = creatorMissing || missingRequired || noneSelected || stale;
   el('confirmPrint').disabled = blocked;
   if (hint) {
@@ -3983,7 +3987,6 @@ async function readPrintSource(file) {
     sourceToken = data.token;
     renderPrintSlots(data.requirements);
     el('sourceHelp').hidden = true;
-    el('confirmPrint').disabled = false;
     status.textContent = file ? file.name : t("Linked materials loaded. Check that the stored file has not been replaced.");
   } catch (error) { if (current()) status.textContent = error.message; }
   finally { if (current()) saved.disabled = input.disabled = false; }
@@ -4053,7 +4056,7 @@ el('printForm').onsubmit = async event => {
     el('printDialog').close();
     await updateStatus();
   } catch (error) { el('printError').textContent = error.message; }
-  finally { el('confirmPrint').disabled = false; }
+  finally { syncPrintConfirmState(); }
 };
 let selectedCatalogFile = null;
 function selectCatalogFile(file) {
@@ -6625,10 +6628,34 @@ def _mark_cleanup_failed(action_error, cleanup_error):
 def _raise_m602_failure(cleanup_error, context):
     message = f"{context} Failed to release printer control (M602)."
     if isinstance(cleanup_error, TimeoutError):
-        raise TimeoutError(message) from cleanup_error
-    if isinstance(cleanup_error, OSError):
-        raise OSError(message) from cleanup_error
-    raise ValueError(message) from cleanup_error
+        error = TimeoutError(message)
+    elif isinstance(cleanup_error, OSError):
+        error = OSError(message)
+    else:
+        error = ValueError(message)
+    error.cleanup_failed = True
+    error.command_sent = True
+    raise error from cleanup_error
+
+
+def _send_m602(sock, code="M602"):
+    reply = command(sock, code)
+    if re.search(r"\b(?:error|failed|denied|unknown)\b", reply, re.I):
+        raise ValueError("Printer rejected M602.")
+    return reply
+
+
+def release_tcp_control(sock, send_fn=None, *, action_error=None, context="Command sent."):
+    try:
+        if send_fn is not None:
+            send_fn("M602")
+        else:
+            _send_m602(sock)
+    except (OSError, ValueError) as cleanup_error:
+        if action_error is not None:
+            _mark_cleanup_failed(action_error, cleanup_error)
+        else:
+            _raise_m602_failure(cleanup_error, context)
 
 
 MANUAL_TRAVEL = {"3": (150, 150, 150), "4": (220, 200, 250),
@@ -6810,13 +6837,7 @@ def tcp_manual_move(host, key, volume, model, release_marker=None, settled_homin
             action_error = error
             raise
         finally:
-            try:
-                send("M602")
-            except (OSError, ValueError) as cleanup_error:
-                if action_error is not None:
-                    _mark_cleanup_failed(action_error, cleanup_error)
-                else:
-                    _raise_m602_failure(cleanup_error, "Command sent.")
+            release_tcp_control(sock, send, action_error=action_error, context="Command sent.")
     return CommandResult("Move sent to the printer.", "accepted")
 
 
@@ -7613,25 +7634,38 @@ def same_observed_job(previous, current):
 
 
 def guard_stale_layer(status, previous=None):
-    """Suppress stale printLayer carried over from a previous job right as a new job starts."""
+    """Suppress stale printLayer carried over from a previous job until the new job progresses."""
     if not status or not status.get("active"):
         return status
     layer = status.get("layer")
     if layer is None or layer <= 1:
+        if status.get("layerSuppressed"):
+            return {k: v for k, v in status.items() if k != "layerSuppressed"}
         return status
     state = status.get("state")
     percent = status.get("percent")
     elapsed = status.get("elapsed")
     total = status.get("layerTotal")
     fresh_start = percent in (None, 0) and elapsed in (None, 0)
+    same_valid_job = bool(previous and same_observed_job(previous, status) and not previous.get("layerSuppressed"))
+    if same_valid_job:
+        return status
+    suppress = False
     if state in {"UNZIPPING", "PREPARING", "HEATING"} and fresh_start:
-        return {**status, "layer": None}
-    if not same_observed_job(previous, status):
-        if fresh_start:
-            return {**status, "layer": None}
-        if percent == 0 and total and layer >= total and (elapsed is None or elapsed < 15):
-            return {**status, "layer": None}
-    return status
+        suppress = True
+    elif fresh_start:
+        suppress = True
+    elif percent == 0 and total and layer >= total and (elapsed is None or elapsed < 15):
+        suppress = True
+    elif (elapsed is None and previous and previous.get("layer") == layer
+          and (not previous.get("active") or previous.get("file") != status.get("file"))):
+        suppress = True
+    if not suppress:
+        return status
+    updated = {**status, "layer": None, "layerSuppressed": True}
+    if total and elapsed in (None, 0) and percent == min(100, round(layer * 100 / total)):
+        updated["percent"] = None
+    return updated
 
 
 def classify_connection_error(error):
@@ -8994,6 +9028,19 @@ class MonitorHandler(BaseHTTPRequestHandler):
         if act is None:
             self.reply_json({"error": "Printer control is unavailable."}, 503)
             return
+        def reply_action_error(error, http_status, default_outcome, code=None):
+            cleanup_failed = bool(getattr(error, "cleanup_failed", False))
+            message = str(error) or ("Printer did not respond." if http_status == 503 else "Command failed.")
+            if cleanup_failed and "M602" not in message:
+                message = message + " Control release (M602) also failed."
+            outcome = "unconfirmed" if getattr(error, "command_sent", False) else default_outcome
+            body = {"error": message, "outcome": outcome}
+            if code:
+                body["code"] = code
+            if cleanup_failed:
+                body["cleanupFailed"] = True
+            self.reply_json(body, http_status)
+
         try:
             expected_serial = payload.get("serial") if isinstance(payload.get("serial"), str) else None
             if command in ("pause", "resume", "cancel"):
@@ -9007,46 +9054,27 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 else:
                     state = act(endpoint, str(command or ""))
         except (TimeoutError, ConnectionError) as error:
-            message = str(error) or "Printer did not respond."
-            cleanup_failed = bool(getattr(error, "cleanup_failed", False))
-            if cleanup_failed:
-                message = message + " Control release (M602) also failed."
-            body = {"error": message, "code": "no_response", "outcome": "unconfirmed"}
-            if cleanup_failed:
-                body["cleanupFailed"] = True
-            self.reply_json(body, 503)
+            reply_action_error(error, 503, "unconfirmed", "no_response")
             return
         except ManualHomeRequired as error:
-            self.reply_json({"error": str(error), "code": "home_required", "outcome": "blocked"}, 409)
+            reply_action_error(error, 409, "blocked", "home_required")
             return
         except ManualTravelLimit as error:
-            self.reply_json({"error": str(error), "code": "travel_limit", "outcome": "blocked"}, 409)
+            reply_action_error(error, 409, "blocked", "travel_limit")
             return
         except ManualAxesBusy as error:
-            self.reply_json({"error": str(error), "code": "axes_busy", "outcome": "blocked"}, 409)
+            reply_action_error(error, 409, "blocked", "axes_busy")
             return
         except ManualPositionUnavailable as error:
-            self.reply_json({"error": str(error), "code": "position_unavailable", "outcome": "blocked"}, 409)
+            reply_action_error(error, 409, "blocked", "position_unavailable")
             return
         except ValueError as error:
-            cleanup_failed = bool(getattr(error, "cleanup_failed", False))
-            message = str(error) + (" Control release (M602) also failed." if cleanup_failed else "")
             code = getattr(error, "code", None)
             outcome = "unconfirmed" if code == "unconfirmed" else "blocked"
-            body = {"error": message, "outcome": outcome}
-            if code:
-                body["code"] = code
-            if cleanup_failed:
-                body["cleanupFailed"] = True
-            self.reply_json(body, 400)
+            reply_action_error(error, 400, outcome, code)
             return
         except (OSError, RuntimeError) as error:
-            cleanup_failed = bool(getattr(error, "cleanup_failed", False))
-            message = str(error) + (" Control release (M602) also failed." if cleanup_failed else "")
-            body = {"error": message, "outcome": "unconfirmed"}
-            if cleanup_failed:
-                body["cleanupFailed"] = True
-            self.reply_json(body, 503)
+            reply_action_error(error, 503, "unconfirmed")
             return
         self.reply_json({"state": str(state), "outcome": getattr(state, "outcome", "accepted")})
 
@@ -10064,13 +10092,7 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                     action_error = error
                     raise
                 finally:
-                    try:
-                        command(sock, "M602")
-                    except (OSError, ValueError) as cleanup_error:
-                        if action_error is not None:
-                            _mark_cleanup_failed(action_error, cleanup_error)
-                        else:
-                            _raise_m602_failure(cleanup_error, "Print requested.")
+                    release_tcp_control(sock, action_error=action_error, context="Print requested.")
         else:
             if not serial or not entry["code"]:
                 raise ValueError("Configure the printer serial number and CheckCode.")
