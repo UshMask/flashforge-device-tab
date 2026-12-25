@@ -397,6 +397,7 @@ test('bed dialog validates bounds, isolates off action, and blocks switched prin
   const context = panelContext({
     document:{createElement:()=>({})},
     el:id=>nodes[id], celsius:v=>v + ' °C', endpoint:()=>new URL('http://localhost/action'),
+    readingAge:()=>0, lastObservation:0, maxReadingAge:30, statusAvailable:true,
     fleetPrinters:[{current:true, host:'192.0.2.10', name:'5M', serialSuffix:'AAA111'}],
     lastBedControl:{maxTemp:100, minTemp:30, canHeat:true, canOff:true, reason:''},
     lastStatusSerial:'SN-AAA111', lastBedActual:25, lastBedTarget:0, bedPending:false,

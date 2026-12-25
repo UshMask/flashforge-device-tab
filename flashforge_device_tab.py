@@ -419,7 +419,7 @@ main {padding-top:6px}
 .view-tabs button[aria-current="page"] {background:var(--panel);border-color:var(--line);border-bottom-color:var(--panel);color:var(--text);font-weight:600}
 .view-actions {margin-left:auto;padding-bottom:4px;max-width:100%;flex-wrap:wrap;justify-content:flex-end}
 .view-actions button {background:transparent;border-color:transparent;padding:5px 8px}
-#devicePicker {min-width:0;max-width:min(170px,100%);padding:4px 6px;border:1px solid var(--line);
+#devicePicker {min-width:0;max-width:min(290px,100%);padding:4px 6px;border:1px solid var(--line);
   border-radius:5px;background:var(--panel);color:var(--text);font:inherit;font-size:12px}
 #nativePage {justify-self:start;color:var(--blue)}
 .panel{border-radius:12px}
@@ -897,7 +897,7 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 :root[data-monitor-layout="camera"] .view-actions button {font-size:0;padding:8px;color:var(--text)}
 :root[data-monitor-layout="camera"] .view-actions button::before {width:17px;height:17px;margin:0}
 :root[data-monitor-layout="camera"] .tabs button:hover {color:var(--blue)}
-:root[data-monitor-layout="camera"] #devicePicker {font-size:var(--ui-font);padding:6px 9px;max-width:min(230px,48vw)}
+:root[data-monitor-layout="camera"] #devicePicker {font-size:var(--ui-font);padding:6px 9px;max-width:min(330px,48vw)}
 :root[data-monitor-layout="camera"] #monitor {
   grid-template-columns:minmax(0,1.78fr) minmax(365px,1fr);gap:var(--gap);align-items:start;
   font-size:var(--ui-font)
@@ -932,6 +932,9 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
   padding:7px;background:var(--panel);border:1px solid var(--line);border-radius:var(--curve)
 }
 #jobPanel:not(.jobs-card) #camera .jobs-media-frame {position:relative;border-radius:6px;background:#0b0f13}
+#jobPanel:not(.jobs-card) #camera .jobs-media-frame:has(#cameraBanner:not([hidden])) {min-height:220px}
+.jobs-camera:has(#cameraBanner:not([hidden])) .jobs-camera-tools {display:none}
+.jobs-camera:has(#cameraBanner:not([hidden])) {min-height:120px}
 #jobPanel:not(.jobs-card) #cameraImage {
   position:relative;display:block;width:100%;height:auto;max-height:76vh;min-height:min(37vw,45vh);object-fit:contain
 }
@@ -1285,16 +1288,19 @@ SOFTWARE.
 #settingsHistory .caption,#settingsMonitor .caption,#settingsAppearance .caption {grid-column:1/-1;overflow-wrap:anywhere}
 #notifyForm label {display:flex;gap:9px;align-items:center}
 #notifyForm input {width:auto;accent-color:var(--blue)}
-.temp-trigger {display:inline-flex;align-items:baseline;gap:4px;padding:1px 5px;border:1px solid transparent;border-radius:6px;background:none;color:inherit;font:inherit;cursor:pointer}
-.temp-trigger:enabled:hover,.temp-trigger:enabled:focus-visible {border-color:var(--line);background:var(--bg)}
+.temp-trigger {display:inline-flex;align-items:baseline;gap:4px;padding:1px 4px;margin-inline:-4px;border:1px solid transparent;border-radius:6px;background:none;color:inherit;font:inherit;cursor:pointer}
+.temp-trigger:enabled {border-bottom:1px dashed color-mix(in srgb,var(--muted) 55%,transparent);border-radius:4px 4px 0 0}
+.temp-trigger:enabled:hover,.temp-trigger:enabled:focus-visible {border-color:var(--line);border-bottom-color:var(--blue);border-radius:6px;background:var(--bg)}
 .temp-trigger:disabled {cursor:default;opacity:1}
+:root[data-monitor-layout="camera"] .temp-trigger {margin-inline:0 -4px}
 .bed-presets {display:flex;flex-wrap:wrap;gap:6px}
 .bed-presets button {flex:1 1 60px;min-height:32px}
 .bed-actions {justify-content:flex-end;flex-wrap:wrap}
 #bedTempOff {margin-inline-end:auto}
 #bedTempStatus:empty,#jobControlHint:empty {display:none}
 #jobControlHint {color:var(--muted)}
-.camera-state-banner {position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px;text-align:center;font-size:13px;color:var(--muted);background:var(--panel)}
+.camera-state-banner {position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:16px 12px;text-align:center;font-size:13px;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:6px}
+.camera-state-banner #cameraBannerText {color:var(--muted);max-width:34ch}
 .camera-state-banner[hidden] {display:none}
 #printSlotHint {color:var(--warn);font-size:13px;margin:4px 0 0}
 #printSlotHint:empty {display:none}
@@ -2041,7 +2047,8 @@ function updateLight(light) {
 }
 let bedDialogHost = '', bedDialogSerial = '';
 function openBedDialog() {
-  if (!lastBedControl) return;
+  const age = typeof readingAge === 'function' ? readingAge(lastObservation) : null;
+  if (!lastBedControl || !statusAvailable || (age != null && age > maxReadingAge)) return;
   const current = fleetPrinters.find(item => item.current);
   bedDialogHost = current?.host || '';
   bedDialogSerial = lastStatusSerial;
@@ -3251,8 +3258,10 @@ function applyMonitorLayout() {
     if (id === 'manualPanel' && manualSection.hasAttribute('data-printing')) continue;
     el(id).open = savedPanel(id) || (id === 'manualPanel' && !mountedLayout && location.hash === '#manualPanel');
   }
+  const switchedLayout = Boolean(mountedLayout);
   mountedLayout = display.monitorLayout;
   if (lastJobData) showRemaining(lastJobData);
+  if (switchedLayout && typeof updateAge === 'function') updateAge();
 }
 function showRemaining(data) {
   const seconds = data.remaining;
