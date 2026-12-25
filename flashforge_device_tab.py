@@ -4,7 +4,7 @@
 # name = "FlashForge Device Tab"
 # description = "Follow local FlashForge prints in OrcaSlicer's Device or FlashForge tab."
 # author = "Max"
-# version = "1.16.0"
+# version = "1.17.0"
 # ///
 import base64
 import errno
@@ -70,6 +70,7 @@ READ_TOTAL = 30.0
 POLL_INTERVAL = 5
 IDLE_POLL_INTERVAL = 15
 HISTORY_LIMIT = 500
+HISTORY_DAYS = (0, 30, 90, 365)
 HISTORY_CHECKPOINT = 30
 MAX_JOB_GAP = 180
 NOTIFICATIONS = {"finished": True, "cancelled": True, "error": True, "offline": False,
@@ -589,6 +590,66 @@ dialog.settings #settingsForm {display:flex;max-height:calc(90vh - 2px);padding:
 .settings-fields select {min-width:min(100%,150px);max-width:100%;font:inherit;color:inherit;background:var(--bg);
   border:1px solid var(--line);border-radius:4px;padding:6px 8px}
 .settings-fields input[type="checkbox"] {margin:2px 0;accent-color:var(--blue)}
+#settingsSections button[aria-pressed="true"] {background:color-mix(in srgb,var(--blue) 12%,transparent);
+  color:var(--blue);border-color:transparent}
+#settingsContent .settings-fields {gap:0;padding-top:9px}
+#settingsContent .settings-fields label {margin:0;color:var(--text);font-size:13px}
+.monitor-placement {padding-bottom:16px;border-bottom:1px solid var(--line)}
+.monitor-placement strong {font-size:14px}
+#settingsMonitor .setup-options {margin:10px 0 0}
+#settingsMonitor .setup-options label {cursor:pointer;line-height:1.35}
+#settingsMonitor .setup-options label:has(:checked) {background:color-mix(in srgb,var(--blue) 7%,transparent)}
+#settingsMonitor .setup-options input {accent-color:var(--blue)}
+#settingsMonitor .setup-options strong {font-size:13px;font-weight:600}
+#settingsMonitor .setup-options small {font-size:12px}
+#settingsContent label.setting-toggle {border:0;cursor:pointer}
+#settingsContent .setting-toggle input {appearance:none;width:32px;height:18px;border-radius:12px;
+  background:var(--muted);padding:3px;cursor:pointer;margin:0}
+#settingsContent .setting-toggle input:checked {background:var(--blue)}
+#settingsContent .setting-toggle input::before {content:"";display:block;width:12px;height:12px;
+  border-radius:50%;background:var(--panel)}
+#settingsContent .setting-toggle input:checked::before {margin-inline-start:auto}
+@media(forced-colors:active) {#settingsContent .setting-toggle input {appearance:auto}}
+#restorePage {justify-self:start;margin-top:12px;padding:4px 0;background:none;border:0;color:var(--blue)}
+#restorePage:hover {text-decoration:underline}
+#restoreHint {margin:0;color:var(--muted)}
+#settingsContent .settings-fields > label,#settingsContent label.setting-toggle {padding:15px 0;font-size:14px;font-weight:600}
+#settingsContent .settings-fields > label:not(:last-child),.monitor-chart-settings {border-bottom:1px solid var(--line)}
+#settingsContent .settings-fields select {font-size:13px;font-weight:400}
+#settingsContent .setting-toggle:has(:disabled) {opacity:.65;cursor:default}
+#displayChartOptions {padding:10px 12px 4px;margin-bottom:14px;background:var(--bg);border-radius:8px}
+.monitor-chart-settings:has(#displayMonitorChart:not(:checked)) #displayChartOptions {display:none}
+#chartOptionsTitle {color:var(--muted);font-size:12px}
+.setting-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,112px),1fr));
+  gap:8px;min-width:0;margin:0;padding:10px 0 16px;border:0;border-bottom:1px solid var(--line)}
+.setting-options legend {font-size:14px;font-weight:600;padding:0}
+#settingsContent .setting-options label {display:grid;grid-template-columns:auto minmax(0,1fr);
+  align-content:center;gap:8px;cursor:pointer;font-weight:600;line-height:1.35;
+  border:1px solid var(--line);border-radius:8px;padding:12px 10px;overflow-wrap:anywhere}
+#settingsContent .setting-options label:has(:checked) {border-color:var(--blue);background:color-mix(in srgb,var(--blue) 7%,transparent)}
+.setting-options input {margin:0;accent-color:var(--blue)}
+#settingsContent .setting-options label:hover,#settingsMonitor .setup-options label:hover {border-color:var(--blue)}
+#settingsContent .caption {line-height:1.45;overflow-wrap:anywhere}
+#resetDisplay {justify-self:start;margin-top:14px;color:var(--blue)}
+#settingsPrinters .printer-fields {min-width:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,172px),1fr));
+  background:var(--bg);padding:12px;gap:12px;border-radius:8px;margin-bottom:12px}
+#settingsPrinters .printer-fields label {margin:0;font-size:13px;font-weight:600;color:var(--text)}
+#settingsPrinters .printer-fields input {font-weight:400;background:var(--panel)}
+#settingsPrinters .printer-fields .caption {grid-column:1/-1}
+#settingsPrinters button {white-space:normal;overflow-wrap:anywhere}
+#settingsPrinters .printer-fields button {font-size:13px;padding:6px 4px}
+#settingsPrinters [data-icon="find"] {color:var(--blue);border-color:var(--blue)}
+#settingsPrinters [data-icon="remove"] {color:var(--muted);background:none;border-color:transparent}
+#settingsPrinters [data-icon="remove"]:hover {color:var(--warn);border-color:var(--warn)}
+#bulk {border-top:1px solid var(--line);padding-top:12px;margin-top:14px}
+.settings-links {display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}
+#runWizard {border-color:var(--blue);color:var(--blue)}
+#setupTarget {width:100%;margin:5px 0 10px;padding:7px 9px;border-radius:5px;
+  background:var(--bg);color:var(--text);border:1px solid var(--line);font:inherit;font-size:14px}
+#bulk summary {color:var(--blue);cursor:pointer;font-size:13px}
+.monitor-chart-lines {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));
+  column-gap:16px}
+.monitor-chart-lines label {display:flex;justify-content:start;flex-wrap:nowrap;gap:7px;align-items:flex-start;border:0}
 #settingsFooter {flex:none;background:var(--panel);border-top:1px solid var(--line);padding:10px 20px}
 #settingsFooter .settings-actions {margin:0}
 #settingsSave,#setupSave {color:var(--panel)}
@@ -660,12 +721,18 @@ details.panel:not([open]) > summary.panel-title {border-radius:11px}
 }
 
 #jobPanel {grid-column:1 / -1}
-:root[data-tall-job-card="on"] #jobPanel {min-block-size:210px}
-:root[data-tall-job-card="on"] #jobPanel .jobs-body {align-content:center;gap:8px}
+#jobPanel.jobs-card {min-block-size:210px}
+#jobPanel.jobs-card .jobs-body {align-content:center;gap:8px}
 #placementNotice {margin:0 0 12px;color:var(--warn)}
 #setupDialog {width:min(520px,calc(100vw - 24px))}
 #setupDialog form {max-height:calc(90dvh - 2px);overflow:auto}
-#setupDialog select,#displayPlacement {max-width:100%;min-width:0}
+:is(#setupDialog,#settingsMonitor) .setup-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:8px;margin:12px 0}
+:is(#setupDialog,#settingsMonitor) .setup-options label {display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;align-items:start;
+  gap:4px 8px;padding:10px;border:1px solid var(--line);border-radius:8px}
+:is(#setupDialog,#settingsMonitor) .setup-options label:has(:checked) {border-color:var(--blue)}
+:is(#setupDialog,#settingsMonitor) .setup-options input {margin:3px 0 0}
+:is(#setupDialog,#settingsMonitor) .setup-options small {grid-column:2;color:var(--muted)}
+#setupDialog h3 {margin:0 0 8px}
 #setupDialog .settings-actions {flex-wrap:wrap}
 #setupCandidates button {margin-top:4px}
 #setupDialog .printer-fields {border:0;padding:0}
@@ -733,7 +800,6 @@ details.panel:not([open]) > summary.panel-title {border-radius:11px}
 #jobMeta span:empty {display:none}
 #jobMetrics:not(:has(>span:not([hidden]))) {display:none}
 .jobs-body details {font-size:12px;color:var(--muted)}
-:root[data-fleet-details="off"] .jobs-body details {display:none}
 .jobs-body summary {cursor:pointer;width:fit-content}
 .jobs-body details[open] {border-top:1px solid var(--line);padding-top:6px}
 .jobs-card dl {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:8px 0}
@@ -798,52 +864,42 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 #historyPrinter {max-width:100%;min-width:0;font:inherit;color:inherit;background:var(--panel);
   border:1px solid var(--line);border-radius:4px;padding:6px 8px}
 .preview {background:var(--bg);color:var(--muted)}
-:root[data-density="compact"] .tabs {margin-bottom:9px}
-:root[data-density="compact"] .dashboard,
-:root[data-density="compact"] .monitor-main,
-:root[data-density="compact"] .printer-sidebar,
-:root[data-density="compact"] #jobsList {gap:6px}
-:root[data-density="compact"] .panel-title {padding-block:7px}
-:root[data-density="compact"] .jobs-body,
-:root[data-density="compact"] .file-name {padding-block:6px}
-:root[data-density="compact"] .chart {height:126px}
 /* Keep the saved 'camera' layout key for users of the original monitor design. */
-.reading-trend,#singlePrinterName,#printingNote {display:none}
+.reading-trend-button,#singlePrinterName,#printingNote {display:none}
 :root[data-monitor-layout="camera"] #singlePrinterName:not(:empty) {
   display:block;font-weight:600;max-width:min(38vw,320px);overflow:hidden;
-  white-space:nowrap;text-overflow:ellipsis;font-size:clamp(14px,1.22vw,19px)
+  white-space:nowrap;text-overflow:ellipsis;font-size:var(--ui-font)
 }
 :root[data-monitor-layout="camera"] {
+  --gap:12px;--inset:16px;--curve:10px;
+  --ui-font:14px;--ui-detail-font:12px;--ui-heading-font:15px;
+  --action:var(--blue);--on-action:var(--panel)
+}
+:root[data-monitor-layout="camera"]:not([data-theme="dark"]) {
   --bg:#f1f4f6;--panel:#fff;--line:#cdd7de;--track:#dbe5e8;--blue:#006e61;
   --text:#19232d;--muted:#52636f;--ok:#007464;--danger:#a52730;
-  --bed-series:#af5416;--gap:clamp(10px,1.15vw,18px);--inset:clamp(16px,1.95vw,30px);
-  --action:#007568;--on-action:white;--curve:10px
+  --bed-series:#af5416;--action:#007568;--on-action:white
 }
-:root[data-monitor-layout="camera"][data-theme="dark"] {
-  --bg:#13181e;--panel:#212830;--line:#3a4651;--track:#404c59;--text:#f3f6fa;
-  --muted:#bdc9d4;--blue:#81efda;--ok:#81efda;--danger:#ff9391;
-  --bed-series:#ffc18d;--action:#57d9bf;--on-action:#102523
-}
-:root[data-monitor-layout="camera"][data-density="compact"] {--gap:7px;--inset:14px}
 :root[data-monitor-layout="camera"] main {max-width:1710px;padding:0 clamp(10px,1.15vw,20px) 20px}
 :root[data-monitor-layout="camera"] .tabs {margin:0 0 var(--gap);align-items:center;gap:6px 12px}
 :root[data-monitor-layout="camera"] .view-tabs button {
-  font-size:clamp(14px,1.27vw,19px);padding:clamp(13px,1.15vw,18px) clamp(10px,1.5vw,24px);
-  border:0;border-bottom:3px solid transparent;border-radius:0;color:var(--text);background:none
+  font-size:var(--ui-font);padding:9px 14px;
+  border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--text);background:none
 }
 :root[data-monitor-layout="camera"] .view-tabs button[aria-current="page"] {border-color:var(--blue)}
 :root[data-monitor-layout="camera"] .view-actions {padding:0;gap:clamp(5px,1vw,16px)}
 :root[data-monitor-layout="camera"] .view-actions button {font-size:0;padding:8px;color:var(--text)}
-:root[data-monitor-layout="camera"] .view-actions button::before {width:22px;height:22px;margin:0}
+:root[data-monitor-layout="camera"] .view-actions button::before {width:17px;height:17px;margin:0}
 :root[data-monitor-layout="camera"] .tabs button:hover {color:var(--blue)}
-:root[data-monitor-layout="camera"] #devicePicker {font-size:clamp(14px,1.15vw,18px);padding:7px 12px;max-width:min(230px,48vw)}
+:root[data-monitor-layout="camera"] #devicePicker {font-size:var(--ui-font);padding:6px 9px;max-width:min(230px,48vw)}
 :root[data-monitor-layout="camera"] #monitor {
   grid-template-columns:minmax(0,1.78fr) minmax(365px,1fr);gap:var(--gap);align-items:start;
-  font-size:clamp(14px,1.25vw,19px)
+  font-size:var(--ui-font)
 }
 :root[data-monitor-layout="camera"] #monitor .panel {border-radius:var(--curve);min-width:0}
-:root[data-monitor-layout="camera"] #monitor .section-icon {color:var(--text);width:1.28em;height:1.28em;flex:none}
-:root[data-monitor-layout="camera"] #monitor .panel-title {font-size:1.04em;padding:1em 1.15em;line-height:1.25}
+:root[data-monitor-layout="camera"] #monitor .section-icon {color:var(--text);width:16px;height:16px;flex:none}
+:root[data-monitor-layout="camera"] #monitor .panel-title {font-size:var(--ui-heading-font);padding:10px 12px;line-height:1.25}
+:root[data-monitor-layout="camera"] #monitor .file-controls {padding:0 12px 10px}
 :root[data-monitor-layout="camera"] #monitor summary.panel-title {display:flex;align-items:center;gap:.7em}
 :root[data-monitor-layout="camera"] #monitor summary.panel-title::before {
   order:5;flex:0 0 7px;height:7px;margin-left:auto;transform:rotate(45deg) translate(-2px,-2px)
@@ -879,7 +935,7 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 #jobPanel:not(.jobs-card) #camera .jobs-camera-tools button:hover {border-color:#fff}
 #jobPanel:not(.jobs-card) #camera figcaption {left:16px;bottom:16px;font-size:13px;max-width:94%}
 #jobPanel:not(.jobs-card) #camera figcaption:has(#snapshotError:empty) {display:none}
-#jobPanel:not(.jobs-card) #cameraOpen {text-align:left;font-size:1em;padding:1em;border-radius:var(--curve);font-weight:600}
+#jobPanel:not(.jobs-card) #cameraOpen {text-align:left;font-size:1em;padding:10px 12px;border-radius:var(--curve);font-weight:600}
 #jobPanel:not(.jobs-card):has(#camera:not([hidden])) #cameraOpen {
   position:absolute;z-index:2;top:20px;left:20px;background:#111921db;color:white;
   border:1px solid #ffffff38;padding:7px 12px;font-size:.95em;border-radius:6px
@@ -893,7 +949,7 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 #printerTools #job {
   display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.65em .5em;
   align-items:center;position:relative;min-width:0;padding-bottom:1.3em;
-  --preview:clamp(68px,7vw,108px)
+  --preview:76px
 }
 #printerTools #job :is(.jobs-media,.jobs-body,.jobs-file-row,#jobMetrics,#time,#jobMeta) {display:contents;font-size:inherit;color:inherit}
 #printerTools #job .jobs-fallback svg {width:42%;height:auto}
@@ -908,7 +964,7 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 #printerTools #job .connection {font-size:1.04em;white-space:normal;overflow-wrap:anywhere}
 #printerTools #job .connection::before {width:9px;height:9px}
 #printerTools #job .jobs-link {border:none;background:none;color:var(--blue);font-size:.91em}
-#printerTools #job .jobs-percent {grid-area:3/1;color:var(--blue);font-size:clamp(38px,3.8vw,60px);line-height:1.14;letter-spacing:-.03em}
+#printerTools #job .jobs-percent {grid-area:3/1;color:var(--blue);font-size:2.35em;line-height:1.14;letter-spacing:-.03em}
 #printerTools #job #remaining {grid-area:3/2;text-align:right;font-size:1.33em;line-height:1.2;overflow-wrap:anywhere}
 #printerTools #job #remaining small {display:block;margin-top:.25em;font-size:.73em;font-weight:400;color:var(--muted)}
 #printerTools #job progress {grid-area:4/1/5/-1;height:clamp(10px,1.07vw,16px);border-radius:16px}
@@ -934,26 +990,32 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 :root[data-monitor-layout="camera"] #printerTools > :is(details.panel,#nativePage) {
   border:none;border-top:1px solid var(--line);border-radius:0;background:transparent
 }
-:root[data-monitor-layout="camera"] #printerTools > details.panel > summary.panel-title {padding:1.06em 3px;background:transparent}
+:root[data-monitor-layout="camera"] #printerTools > details.panel > summary.panel-title {padding:10px 3px;background:transparent}
 :root[data-monitor-layout="camera"] #printerTools #readingsPanel {position:relative;padding-bottom:0;order:0}
-#printerTools #readingsPanel .readouts {display:flex;flex-direction:column;gap:1.25em;padding:0 3px 1.4em}
+#printerTools #readingsPanel .readouts {display:flex;flex-direction:column;gap:6px;padding:0 3px 10px}
 #printerTools #readingsPanel .readout {display:flex;align-items:center;gap:.6em;min-width:0}
 #printerTools #readingsPanel dt {display:flex;align-items:center;gap:.65em;color:var(--text);font-size:1em;max-width:51%;overflow-wrap:anywhere}
 #printerTools #readingsPanel dt::before {content:"";flex:none;width:1.22em;height:1.22em;background:currentColor;mask:var(--read-icon) center/contain no-repeat}
 #printerTools #readingsPanel dd {flex:1;display:flex;align-items:center;justify-content:end;gap:.25em;margin:0;min-width:0;font-size:1em}
 #printerTools #readingsPanel dd span {white-space:nowrap;color:var(--muted)}
 #printerTools #readingsPanel dd strong {font-size:1.16em;color:var(--text);white-space:nowrap}
-#printerTools .connection-footer {padding:0;border:0;position:absolute;top:1.47em;right:1.9em;font-size:.8em;max-width:40%}
+#printerTools .connection-footer {padding:0;border:0;position:absolute;top:12px;right:22px;font-size:var(--ui-detail-font);max-width:40%}
 :root[data-monitor-layout="camera"] #printerTools #readingsPanel[open] summary.panel-title {padding-right:43%}
 #printerTools #readingsPanel[open] summary::before {position:absolute;right:5px;width:7px}
 #printerTools #freshness {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #printerTools .connection-meta {min-width:0}
-#printerTools .reading-trend {display:block;flex:1;min-width:0;max-width:185px;height:1.35em;color:var(--blue);margin:0 .6em}
+#printerTools .reading-trend-button {display:flex;align-items:center;gap:6px;flex:1;min-width:24px;
+  max-width:185px;min-height:28px;padding:2px 6px;background:transparent;border-color:transparent;color:var(--muted)}
+#printerTools .reading-trend-button:hover,#printerTools .reading-trend-button:focus-visible {border-color:var(--line)}
+#printerTools .reading-trend-button::after {content:"";flex:0 0 5px;height:5px;border:solid currentColor;
+  border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translateY(-2px)}
+#printerTools .reading-trend-button[aria-expanded="true"]::after {transform:rotate(225deg) translateY(-2px)}
+#printerTools .reading-trend {display:block;flex:1;min-width:0;width:0;height:1.35em;color:var(--blue)}
 #printerTools #bedTrend {color:var(--bed-series)}
 #monitor.stale .reading-trend {visibility:hidden}
 #printerTools #temperaturesPanel .tool-body {padding:0 0 1em}
 #printerTools #temperaturesPanel .chart-trend {font-size:.76em}
-#printerTools > #nativePage {display:block;font-size:1.03em;font-weight:600;text-decoration:none;padding:1.15em 3px}
+#printerTools > #nativePage {display:block;font-size:1em;font-weight:600;text-decoration:none;padding:11px 3px}
 #printerTools > #nativePage:hover {text-decoration:underline}
 #printerTools > #nativePage::before {margin-right:.72em}
 :root[data-monitor-layout="camera"] #printerTools #printerDetails:not([open]) summary {padding-bottom:0}
@@ -968,8 +1030,7 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
   #monitor #jobPanel:not(.jobs-card) #camera,#monitor #jobPanel:not(.jobs-card) #cameraOpen {order:-6}
   :root[data-monitor-layout="camera"] #printerTools {order:-5}
   #jobPanel:not(.jobs-card) #cameraImage {max-height:55vh}
-  :root[data-monitor-layout="camera"] .view-tabs button {font-size:13px;padding:12px 8px}
-  :root[data-monitor-layout="camera"] .view-actions button::before {width:18px;height:18px}
+  :root[data-monitor-layout="camera"] .view-tabs button {font-size:13px;padding:8px}
   :root[data-monitor-layout="camera"] #devicePicker {font-size:13px}
 }
 @media(max-width:490px) {
@@ -978,13 +1039,12 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
   #printerTools #job .jobs-file {font-size:1.18em}
   #printerTools #job .jobs-printer-heading {padding-left:calc(var(--preview) + 1.18em)}
   #printerTools #readingsPanel .readout {gap:.4em}
-  #printerTools .reading-trend {margin:0 .2em}
   #printerTools #job #remaining {font-size:1.18em}
   #printerTools #readingsPanel dt {max-width:43%}
   #printerTools #jobActions button {font-size:.95em}
   :root[data-monitor-layout="camera"] #monitor summary.panel-title {flex-wrap:wrap;font-size:14px;gap:6px}
   :root[data-monitor-layout="camera"] .view-tabs {flex-wrap:wrap}
-  #printerTools .connection-footer {font-size:.77em;max-width:35%}
+  #printerTools .connection-footer {max-width:35%}
   #printerTools .foldable-title {white-space:normal}
 }
 /* Lucide: Thermometer, Heater, Fan, Gauge, Box
@@ -1034,11 +1094,11 @@ SOFTWARE.
 #printerTools #speedReading,.fleet-readings [data-speed] {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m12%2014%204-4%22%2F%3E%3Cpath%20d%3D%22M3.34%2019a10%2010%200%201%201%2017.32%200%22%2F%3E%3C%2Fsvg%3E")}
 #printerTools #chamberReading {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M21%208a2%202%200%200%200-1-1.73l-7-4a2%202%200%200%200-2%200l-7%204A2%202%200%200%200%203%208v8a2%202%200%200%200%201%201.73l7%204a2%202%200%200%200%202%200l7-4A2%202%200%200%200%2021%2016Z%22%2F%3E%3Cpath%20d%3D%22m3.3%207%208.7%205%208.7-5%22%2F%3E%3Cpath%20d%3D%22M12%2022V12%22%2F%3E%3C%2Fsvg%3E")}
 /* Shared modern layout. Use the same DOM and event handlers in both layouts. */
-:root[data-monitor-layout="camera"] #jobs {gap:var(--gap);padding-top:0;--pad:clamp(12px,1.15vw,19px)}
+:root[data-monitor-layout="camera"] #jobs {gap:var(--gap);padding-top:0;--pad:14px}
 :root[data-monitor-layout="camera"] #jobs .fleet-toolbar {gap:10px;align-items:center}
 :root[data-monitor-layout="camera"] #jobs :is(.fleet-filters,.fleet-tools) {gap:8px}
 :root[data-monitor-layout="camera"] #jobs :is(.fleet-filters,.fleet-tools) :is(button,input),:root[data-monitor-layout="camera"] #history .history-controls :is(select,input[type="search"]) {
-  border-radius:7px;min-height:38px;padding:8px 12px;font-size:14px
+  border-radius:7px;min-height:32px;padding:5px 9px;font-size:var(--ui-font)
 }
 :root[data-monitor-layout="camera"] #jobs .fleet-filters button {color:var(--text);border-color:transparent}
 :root[data-monitor-layout="camera"] #jobs .fleet-filters button:hover {background:var(--panel)}
@@ -1060,7 +1120,7 @@ SOFTWARE.
 :root[data-monitor-layout="camera"] #jobsList .jobs-card {
   min-width:0;padding:var(--pad);display:grid;grid-template-areas:none;
   grid-template-columns:56px minmax(0,1fr);gap:10px 12px;align-items:center;
-  font-size:clamp(14px,1.07vw,17px);border-radius:var(--curve);overflow-wrap:anywhere
+  font-size:var(--ui-font);border-radius:var(--curve);overflow-wrap:anywhere
 }
 :root[data-monitor-layout="camera"] #jobsList :is(.jobs-media,.jobs-body) {display:contents}
 :root[data-monitor-layout="camera"] #jobsList .jobs-card :is(.jobs-body > *,.jobs-model-actions,.jobs-camera) {grid-column:1/-1}
@@ -1110,17 +1170,17 @@ SOFTWARE.
 :root[data-monitor-layout="camera"] #jobsList .jobs-card:not(:has(.jobs-camera:not([hidden]))):has([data-preview]:not([hidden])) .jobs-file-row {grid-column:1/-1}
 :root[data-monitor-layout="camera"] #jobsList .jobs-card:only-child {width:100%;max-width:820px;justify-self:center}
 :root[data-monitor-layout="camera"] #jobsNotice {border-radius:var(--curve)}
-:root[data-monitor-layout="camera"] #history {background:transparent;border:none;margin:0;--pad:clamp(12px,1.25vw,20px)}
+:root[data-monitor-layout="camera"] #history {background:transparent;border:none;margin:0;--pad:14px}
 :root[data-monitor-layout="camera"] #history > summary {display:none}
 :root[data-monitor-layout="camera"] #history > .tool-body {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--gap);padding:0;border:none}
 :root[data-monitor-layout="camera"] #history :is(#historyTotals,#historyStatus,#historyTable) {grid-column:1/-1}
 :root[data-monitor-layout="camera"] #historyTotals {padding:0;border:none;background:none;display:block;margin:0}
-:root[data-monitor-layout="camera"] #totals-title {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#totals-title {cursor:pointer;font-weight:600;margin-bottom:8px}
 :root[data-monitor-layout="camera"] #historyTotals .readouts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap)}
 :root[data-monitor-layout="camera"] #historyTotals .readout {display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 14px;
   padding:var(--pad);border:1px solid var(--line);border-radius:var(--curve);background:var(--panel)}
-:root[data-monitor-layout="camera"] #historyTotals dt {font-size:clamp(13px,1vw,16px);min-width:0;overflow-wrap:anywhere}
-:root[data-monitor-layout="camera"] #historyTotals dd {font-size:clamp(20px,1.95vw,32px);font-weight:620;margin:0;line-height:1.2}
+:root[data-monitor-layout="camera"] #historyTotals dt {font-size:var(--ui-font);min-width:0;overflow-wrap:anywhere}
+:root[data-monitor-layout="camera"] #historyTotals dd {font-size:22px;font-weight:620;margin:0;line-height:1.2}
 :root[data-monitor-layout="camera"] #historyTotals #statSuccess {color:var(--ok)}
 :root[data-monitor-layout="camera"] #historyTotals .readout::before {grid-row:1/3;align-self:center;width:1.7em;height:1.7em;color:var(--blue);margin:0 4px 0 0}
 :root[data-monitor-layout="camera"] #history .history-controls {gap:10px 14px;align-items:center}
@@ -1133,14 +1193,14 @@ SOFTWARE.
 :root[data-monitor-layout="camera"] #historySummary {margin:0;color:var(--muted);font-size:14px;align-self:center;max-width:34ch;overflow-wrap:anywhere}
 :root[data-monitor-layout="camera"] #historySummary:empty {display:none}
 :root[data-monitor-layout="camera"] #historyTable {max-height:clamp(330px,calc(100vh - 322px),1100px);border-radius:var(--curve);background:var(--panel);border:1px solid var(--line)}
-:root[data-monitor-layout="camera"] #history .history-table {margin:0;font-size:clamp(14px,1.07vw,17px);border-collapse:separate;border-spacing:0}
+:root[data-monitor-layout="camera"] #history .history-table {margin:0;font-size:var(--ui-font);border-collapse:separate;border-spacing:0}
 :root[data-monitor-layout="camera"] #history .history-table th {position:sticky;z-index:1;top:0;font-size:.91em;font-weight:600;color:var(--muted);
-  background:var(--panel);padding:14px var(--pad);overflow-wrap:anywhere}
+  background:var(--panel);padding:9px var(--pad);overflow-wrap:anywhere}
 :root[data-monitor-layout="camera"] #history .history-table th:nth-child(2) {width:19%}
 :root[data-monitor-layout="camera"] #history .history-table th:nth-child(3) {width:15%}
 :root[data-monitor-layout="camera"] #history .history-table th:nth-child(4) {width:16%}
 :root[data-monitor-layout="camera"] #history .history-table th:nth-child(5) {width:17%}
-:root[data-monitor-layout="camera"] #historyRows td {vertical-align:middle;overflow-wrap:anywhere;padding:12px var(--pad)}
+:root[data-monitor-layout="camera"] #historyRows td {vertical-align:middle;overflow-wrap:anywhere;padding:9px var(--pad)}
 :root[data-monitor-layout="camera"] #historyRows tr:last-child td {border:none}
 :root[data-monitor-layout="camera"] #historyRows tr:hover {background:color-mix(in srgb,var(--blue) 4%,var(--panel))}
 :root[data-monitor-layout="camera"] #historyRows .history-filename {font-size:1.02em;color:var(--text);font-weight:600}
@@ -1162,10 +1222,6 @@ SOFTWARE.
   font-weight:600;color:var(--outcome);background:color-mix(in srgb,var(--outcome) 9%,transparent);
   padding:.38em .72em;border-radius:6px;max-width:100%}
 :root[data-monitor-layout="camera"] #historyRows td:last-child span::before {content:"";flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
-:root[data-monitor-layout="camera"][data-density="compact"] :is(#jobs,#history) {--pad:10px}
-:root[data-monitor-layout="camera"][data-density="compact"] #jobsList .jobs-card {gap:6px 9px}
-:root[data-monitor-layout="camera"][data-density="compact"] #historyRows td {padding-block:6px}
-:root[data-monitor-layout="camera"][data-density="compact"] #historyRows td:first-child:has(.history-thumbnail) {height:61px}
 @media (max-width:900px) {
   :root[data-monitor-layout="camera"] #history > .tool-body {grid-template-columns:minmax(0,1fr)}
   :root[data-monitor-layout="camera"] #history .history-table,:root[data-monitor-layout="camera"] #historyRows {display:block}
@@ -1181,7 +1237,7 @@ SOFTWARE.
   :root[data-monitor-layout="camera"] #historyRows td:nth-child(4) {justify-self:end}
   :root[data-monitor-layout="camera"] #historyTotals .readout {display:flex;align-items:start;flex-direction:column;justify-content:space-between}
   :root[data-monitor-layout="camera"] #historyTotals .readout::before {display:none}
-  :root[data-monitor-layout="camera"] #historyTotals dd {font-size:clamp(16px,3vw,23px)}
+  :root[data-monitor-layout="camera"] #historyTotals dd {font-size:20px}
 }
 @media (max-width:580px) {
   :root[data-monitor-layout="camera"] #jobs .fleet-tools {justify-content:start}
@@ -1194,7 +1250,7 @@ SOFTWARE.
   :root[data-monitor-layout="camera"] #historyTotals .readouts {gap:6px}
   :root[data-monitor-layout="camera"] #historyTotals .readout {padding:9px 6px;min-width:0}
   :root[data-monitor-layout="camera"] #historyTotals dt {font-size:12px}
-  :root[data-monitor-layout="camera"] #historyTotals dd {font-size:clamp(14px,3.8vw,19px);max-width:100%}
+  :root[data-monitor-layout="camera"] #historyTotals dd {font-size:16px;max-width:100%}
   :root[data-monitor-layout="camera"] #historyRows tr {grid-template-columns:minmax(0,1.45fr) minmax(0,1fr) minmax(0,.8fr);gap:8px 6px}
   :root[data-monitor-layout="camera"] #historyRows td:first-child {grid-column:1/-1}
   :root[data-monitor-layout="camera"] #historyRows td:last-child {grid-area:3/1/4/-1;justify-self:start}
@@ -1243,9 +1299,10 @@ SOFTWARE.
   </div>
 
   <section class="panel" id="setup" hidden>
-    <h2 class="panel-title">{{t:Set up your first printer}}</h2>
+    <h2 class="panel-title" id="setupPageTitle">{{t:Set up your first printer}}</h2>
     <div class="tool-body setup">
       <button id="openSetup" type="button" data-icon="plus">{{t:Add printer}}</button>
+      <button id="openSetupPlacement" type="button" data-icon="monitor" hidden>{{t:Tab placement}}</button>
       <p class="caption" id="setupOutcome" role="status" hidden></p>
     </div>
   </section>
@@ -1301,6 +1358,7 @@ SOFTWARE.
         <button id="cameraStop" type="button" data-icon="unplug" hidden>{{t:Disconnect}}</button>
         <button id="cameraLight" type="button" data-icon="light" aria-label="{{t:Chamber light}}" aria-pressed="false" hidden>{{t:Light off}}</button>
       </form>
+      <label><input id="cameraOnPrint" type="checkbox"> {{t:Only during an active print}}</label>
       <p class="caption" id="cameraStatus" role="status"></p>
       <p class="caption" id="lightStatus" role="status"></p>
       <div class="row"><button id="cameraSettingsClose" type="button">{{t:Close}}</button></div>
@@ -1329,8 +1387,14 @@ SOFTWARE.
           <span class="foldable-meta foldable-meta-compact" id="readingsSummaryCompact">{{t:Waiting for readings}}</span>
         </summary>
         <dl class="readouts">
-          <div class="readout" id="singleNozzle"><dt id="nozzleLabel">{{t:Nozzle}}</dt><dd><canvas class="reading-trend" id="nozzleTrend" width="300" height="52" aria-hidden="true"></canvas><strong id="nozzle">—</strong> <span class="muted" id="nozzleTarget"></span></dd></div>
-          <div class="readout" id="bedReading"><dt>{{t:Bed}}</dt><dd><canvas class="reading-trend" id="bedTrend" width="300" height="52" aria-hidden="true"></canvas><strong id="bed">—</strong> <span class="muted" id="bedTarget"></span></dd></div>
+          <div class="readout" id="singleNozzle"><dt id="nozzleLabel">{{t:Nozzle}}</dt><dd>
+            <button type="button" class="reading-trend-button" aria-labelledby="chart-title nozzleLabel" aria-controls="temperaturesPanel" aria-expanded="false" title="{{t:Temperatures}}"><canvas class="reading-trend" id="nozzleTrend" width="300" height="52" aria-hidden="true"></canvas></button>
+            <strong id="nozzle">—</strong> <span class="muted" id="nozzleTarget"></span>
+          </dd></div>
+          <div class="readout" id="bedReading"><dt id="bedLabel">{{t:Bed}}</dt><dd>
+            <button type="button" class="reading-trend-button" aria-labelledby="chart-title bedLabel" aria-controls="temperaturesPanel" aria-expanded="false" title="{{t:Temperatures}}"><canvas class="reading-trend" id="bedTrend" width="300" height="52" aria-hidden="true"></canvas></button>
+            <strong id="bed">—</strong> <span class="muted" id="bedTarget"></span>
+          </dd></div>
 
           <div class="readout" id="chamberReading" hidden><dt>{{t:Chamber}}</dt><dd id="chamber"></dd></div>
           <div class="readout" id="fanReading" hidden><dt>{{t:Part Cooling Fan}}</dt><dd><strong id="fan"></strong></dd></div>
@@ -1492,14 +1556,14 @@ SOFTWARE.
   <details class="panel monitor-tools" id="history">
     <summary class="panel-title"><svg class="section-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 10a9 9 0 1 1 1 8 M3 4v6h6 M12 7v5l4 2"/></svg>{{t:Print History}}</summary>
     <div class="tool-body">
-      <section class="totals panel-inset" id="historyTotals" aria-labelledby="totals-title">
-        <h2 class="inset-heading" id="totals-title">{{t:Totals}}</h2>
+      <details open class="totals panel-inset" id="historyTotals" aria-labelledby="totals-title">
+        <summary class="inset-heading" id="totals-title">{{t:Totals}}</summary>
         <dl class="readouts">
           <div class="readout"><dt>{{t:Jobs}}</dt><dd id="statJobs"></dd></div>
           <div class="readout"><dt>{{t:Print time}}</dt><dd id="statHours"></dd></div>
           <div class="readout"><dt>{{t:Print success rate}}</dt><dd id="statSuccess"></dd></div>
         </dl>
-      </section>
+      </details>
       <p class="muted" id="historyStatus" role="status">{{t:Print history is recorded while OrcaSlicer is open.}}</p>
       <div class="history-controls">
         <select id="historyPrinter" aria-label="{{t:Printer}}"><option value="">{{t:All printers}}</option></select>
@@ -1532,14 +1596,22 @@ SOFTWARE.
 <dialog class="settings" id="setupDialog" aria-labelledby="setupTitle">
   <form id="setupForm" novalidate>
     <h2 id="setupTitle">{{t:Set up your first printer}}</h2>
-    <section id="setupPlacementStep">
-      <label for="setupPlacement">{{t:Tab placement}}</label>
-      <select id="setupPlacement" aria-describedby="setupPlacementHint">
-        <option value="device">{{t:Replace Printer tab}}</option><option value="flashforge">FlashForge</option>
-      </select>
+    <section id="setupPlacementStep" hidden>
+      <h3 id="setupPlacementTitle">{{t:Tab placement}}</h3>
+      <div class="setup-options" role="radiogroup" aria-labelledby="setupPlacementTitle" aria-describedby="setupPlacementHint">
+        <label><input type="radio" name="setupPlacement" value="device" checked>
+          <strong>{{t:Show in the Printer tab}}</strong>
+          <small>{{t:Select a printer profile that uses the FlashForge host.}}</small>
+        </label>
+        <label><input type="radio" name="setupPlacement" value="flashforge">
+          <strong>{{t:Separate FlashForge tab}}</strong>
+          <small>{{t:Keep the original Printer page.}}</small>
+        </label>
+      </div>
       <p id="setupPlacementHint" class="caption" hidden>{{t:Save this setting, then restart OrcaSlicer to switch tabs.}}</p>
     </section>
-    <section id="setupPrinterStep" hidden>
+    <section id="setupPrinterStep">
+      <label id="setupTargetLabel" hidden>{{t:Printer}}<select id="setupTarget"></select></label>
       <div class="row">
         <button type="button" id="setupFind" data-icon="find">{{t:Find printers}}</button>
         <button type="button" id="setupManual">{{t:Enter IP manually}}</button>
@@ -1547,12 +1619,19 @@ SOFTWARE.
       <div class="row" id="setupCandidates"></div>
       <div id="setupPrinterFields" hidden></div>
     </section>
+    <section id="setupCompleteStep" hidden>
+      <h3>{{t:Connected}}</h3>
+      <p id="setupCompletePrinter"></p>
+      <p id="setupCompleteHint" class="caption"></p>
+    </section>
     <p id="setupStatus" class="caption" role="status"></p>
     <div class="settings-actions">
       <button type="button" id="setupCancel">{{t:Cancel}}</button>
       <button type="button" id="setupBack" hidden>{{t:Back}}</button>
       <button type="button" id="setupNext" data-icon="arrow">{{t:Next}}</button>
       <button type="submit" id="setupSave" data-icon="check" hidden>{{t:Save}}</button>
+      <button type="button" id="setupCamera" data-icon="camera" hidden>{{t:Check camera}}</button>
+      <button type="button" id="setupFinish" data-icon="check" hidden>{{t:Finish}}</button>
     </div>
   </form>
 </dialog>
@@ -1570,72 +1649,91 @@ SOFTWARE.
       </div>
       <div id="settingsContent">
         <section class="settings-fields" id="settingsAppearance" aria-labelledby="settingsAppearanceTab" hidden>
-          <label for="displayMonitorLayout">{{t:Interface layout}}<select id="displayMonitorLayout">
-            <option value="classic">{{t:Classic}}</option>
-            <option value="camera">{{t:Modern}}</option>
-          </select></label>
+          <fieldset class="setting-options">
+            <legend>{{t:Interface layout}}</legend>
+            <label><input type="radio" name="displayMonitorLayout" value="classic"><span>{{t:Classic}}</span></label>
+            <label><input type="radio" name="displayMonitorLayout" value="camera"><span>{{t:Modern}}</span></label>
+          </fieldset>
           <label for="displayTheme">{{t:Theme}}<select id="displayTheme">
             <option value="orca">{{t:Match OrcaSlicer}}</option>
-            <option value="system">{{t:System theme}}</option>
             <option value="light">{{t:Light theme}}</option>
             <option value="dark">{{t:Dark theme}}</option>
           </select></label>
-          <label for="displayDensity">{{t:Layout}}<select id="displayDensity">
-            <option value="standard">{{t:Standard}}</option>
-            <option value="compact">{{t:Compact}}</option>
-          </select></label>
-          <button type="button" id="exportSettings">{{t:Export preferences}}</button>
+          <div class="settings-links">
+            <button type="button" id="exportSettings">{{t:Export preferences}}</button>
+            <button type="button" id="importSettings">{{t:Import preferences}}</button>
+            <input id="preferencesFile" type="file" accept=".json,application/json" hidden>
+          </div>
           <p class="caption">{{t:No printer or camera credentials}}</p>
+          <button type="button" id="resetDisplay">{{t:Reset appearance}}</button>
         </section>
         <section class="settings-fields" id="settingsMonitor" aria-labelledby="settingsMonitorTab" hidden>
-          <label for="displayPlacement">{{t:Tab placement}}<select id="displayPlacement" aria-describedby="displayPlacementHint" disabled>
-            <option value="device">{{t:Replace Printer tab}}</option><option value="flashforge">FlashForge</option>
-          </select></label>
-          <p id="displayPlacementHint" class="caption" role="status" hidden></p>
-          <label for="displayTallJobCard">{{t:Taller print job card}}<input type="checkbox" id="displayTallJobCard"></label>
-          <label for="displayMonitorChart">{{t:Temperatures}}<input type="checkbox" id="displayMonitorChart"></label>
-          <label for="displayChartLayout">{{t:Chart layout}}<select id="displayChartLayout">
-            <option value="shared">{{t:Shared scale}}</option>
-            <option value="separate">{{t:Separate scales}}</option>
-          </select></label>
-          <label for="displayChartRange">{{t:Range}}<select id="displayChartRange">
-            <option value="5">{{t:5 min}}</option><option value="15">{{t:15 min}}</option><option value="30">{{t:30 min}}</option>
-          </select></label>
-          <label>{{t:Nozzle}}<input type="checkbox" data-chart-choice="nozzle"></label>
-          <label>{{t:Nozzle Target}}<input type="checkbox" data-chart-choice="nozzleTarget"></label>
-          <label>{{t:Bed}}<input type="checkbox" data-chart-choice="bed"></label>
-          <label>{{t:Bed Target}}<input type="checkbox" data-chart-choice="bedTarget"></label>
-          <label for="displayPrinterDetails">{{t:Printer details}}<input type="checkbox" id="displayPrinterDetails"></label>
-          <button type="button" id="restorePage" hidden>{{t:Restore printer page}}</button>
+          <div class="monitor-placement">
+            <strong id="displayPlacementTitle">{{t:Tab placement}}</strong>
+            <div class="setup-options" role="radiogroup" aria-labelledby="displayPlacementTitle" aria-describedby="displayPlacementHint">
+              <label><input type="radio" disabled name="displayPlacement" value="device" checked>
+                <strong>{{t:Show in the Printer tab}}</strong>
+                <small>{{t:Select a printer profile that uses the FlashForge host.}}</small>
+              </label>
+              <label><input type="radio" disabled name="displayPlacement" value="flashforge">
+                <strong>{{t:Separate FlashForge tab}}</strong>
+                <small>{{t:Keep the original Printer page.}}</small>
+              </label>
+            </div>
+            <p id="displayPlacementHint" class="caption" role="status" hidden></p>
+          </div>
+          <div class="monitor-chart-settings">
+            <label class="setting-toggle" for="displayMonitorChart">{{t:Temperatures}}<input type="checkbox" id="displayMonitorChart"></label>
+            <div id="displayChartOptions" role="group" aria-labelledby="chartOptionsTitle">
+              <strong id="chartOptionsTitle">{{t:Chart settings}}</strong>
+              <label for="displayChartLayout">{{t:Chart layout}}<select id="displayChartLayout">
+                <option value="shared">{{t:Shared scale}}</option>
+                <option value="separate">{{t:Separate scales}}</option>
+              </select></label>
+              <div class="monitor-chart-lines">
+                <label><input type="checkbox" data-chart-choice="nozzle">{{t:Nozzle}}</label>
+                <label><input type="checkbox" data-chart-choice="nozzleTarget">{{t:Nozzle Target}}</label>
+                <label><input type="checkbox" data-chart-choice="bed">{{t:Bed}}</label>
+                <label><input type="checkbox" data-chart-choice="bedTarget">{{t:Bed Target}}</label>
+              </div>
+            </div>
+          </div>
+          <button type="button" id="restorePage" aria-describedby="restoreHint" hidden>{{t:Restore printer page}}</button>
           <p class="caption" id="restoreHint" hidden>{{t:Return via Speed Dial → FlashForge Device Tab}}</p>
         </section>
         <section class="settings-fields" id="settingsFleet" aria-labelledby="settingsFleetTab" hidden>
-          <label for="displayFleetCameras">{{t:Live cameras}}<select id="displayFleetCameras">
-            <option value="all">{{t:While this tab is open}}</option>
-            <option value="printing">{{t:Only during an active print}}</option>
-            <option value="off">{{t:Off}}</option>
-          </select></label>
-          <label for="displayFleetDetails">{{t:Job details}}<input type="checkbox" id="displayFleetDetails"></label>
-          <label for="displayFleetWaitForRemoval">{{t:Wait for part removal}}<input type="checkbox" id="displayFleetWaitForRemoval"></label>
+          <fieldset class="setting-options">
+            <legend>{{t:Live cameras}}</legend>
+            <label><input type="radio" name="displayFleetCameras" value="all"><span>{{t:While this tab is open}}</span></label>
+            <label><input type="radio" name="displayFleetCameras" value="printing"><span>{{t:Only during an active print}}</span></label>
+            <label><input type="radio" name="displayFleetCameras" value="off"><span>{{t:Off}}</span></label>
+          </fieldset>
+          <label class="setting-toggle" for="displayFleetWaitForRemoval">{{t:Wait for part removal}}<input type="checkbox" id="displayFleetWaitForRemoval"></label>
         </section>
         <section class="settings-fields" id="settingsFiles" aria-labelledby="settingsFilesTab" hidden>
-          <label for="displayCardSize">{{t:Card size}}<select id="displayCardSize">
-            <option value="small">{{t:Small}}</option>
-            <option value="medium">{{t:Medium}}</option>
-            <option value="large">{{t:Large}}</option>
-          </select></label>
-          <label for="displayRows">{{t:Rows per page}}<select id="displayRows">
-            <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option>
-          </select></label>
-          <label for="displayPreviews">{{t:Show file previews}}<input type="checkbox" id="displayPreviews"></label>
+          <fieldset class="setting-options">
+            <legend>{{t:Card size}}</legend>
+            <label><input type="radio" name="displayCardSize" value="small"><span>{{t:Small}}</span></label>
+            <label><input type="radio" name="displayCardSize" value="medium"><span>{{t:Medium}}</span></label>
+            <label><input type="radio" name="displayCardSize" value="large"><span>{{t:Large}}</span></label>
+          </fieldset>
+          <label class="setting-toggle" for="displayPreviews">{{t:Show file previews}}<input type="checkbox" id="displayPreviews"></label>
         </section>
         <section class="settings-fields" id="settingsHistory" aria-labelledby="settingsHistoryTab" hidden>
-          <label for="displayHistoryTotals">{{t:Totals}}<input type="checkbox" id="displayHistoryTotals"></label>
-          <label>{{t:Save model previews}}<input type="checkbox" id="archivePreviews" disabled></label>
-          <label>{{t:Photo at completion}}<input type="checkbox" id="captureFinish" disabled></label>
+          <label for="keepDays">{{t:Keep print history}}<select id="keepDays" disabled>
+            <option value="0">{{t:All time}} · 500</option><option value="30">{{t:30 days}}</option>
+            <option value="90">{{t:90 days}}</option><option value="365">{{t:365 days}}</option>
+          </select></label>
+          <label class="setting-toggle">{{t:Save model previews}}<input type="checkbox" id="archivePreviews" disabled></label>
+          <label class="setting-toggle">{{t:Photo at completion}}<input type="checkbox" id="captureFinish" disabled></label>
           <p class="caption">{{t:Direct printer camera only}} · 64 MB</p>
         </section>
         <section id="settingsPrinters" aria-labelledby="settingsPrintersTab">
+          <div class="row settings-links">
+            <button type="button" id="runWizard" data-icon="settings" disabled>{{t:Setup wizard}}</button>
+            <button type="button" id="settingsCamera" data-icon="camera">{{t:Camera}}</button>
+            <button type="button" id="settingsAlerts" data-icon="bell">{{t:Notifications}}</button>
+          </div>
           <div id="printerFields"></div>
           <div class="row"><button type="button" id="findPrinters" data-icon="find">{{t:Find printers}}</button><button type="button" id="addPrinter" data-icon="plus">{{t:Add printer}}</button></div>
           <div id="discoveredPrinters"></div>
@@ -1710,31 +1808,28 @@ const displayKey = 'ff-display-settings';
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 const chartLineKeys = ['nozzle','nozzleTarget','bed','bedTarget'];
 const defaults = {
-  monitorLayout:'classic', theme:'orca', density:'standard', cardSize:'medium', rows:3, previews:true,
-  tallJobCard:true, monitorChart:true, chartLayout:'shared', chartRange:30, chartLines:chartLineKeys,
-  printerDetails:true, fleetDetails:true, fleetWaitForRemoval:true, historyTotals:true
+  monitorLayout:'classic', theme:'orca', cardSize:'medium', previews:true,
+  monitorChart:true, chartLayout:'shared', chartRange:30, chartLines:chartLineKeys,
+  fleetWaitForRemoval:true
 };
 function readDisplaySettings() {
   let saved;
   try {saved = JSON.parse(localStorage.getItem(displayKey));} catch {}
+  return normalizeDisplay(saved);
+}
+function normalizeDisplay(saved) {
   if (!saved) return {...defaults};
   const chartLines = Array.isArray(saved.chartLines) ? chartLineKeys.filter(key => saved.chartLines.includes(key)) : [];
   return {
     monitorLayout:saved.monitorLayout === 'camera' ? 'camera' : 'classic',
-    theme:['orca','system','light','dark'].includes(saved.theme) ? saved.theme : defaults.theme,
-    density:['standard','compact'].includes(saved.density) ? saved.density : defaults.density,
+    theme:['orca','light','dark'].includes(saved.theme) ? saved.theme : defaults.theme,
     cardSize:['small','medium','large'].includes(saved.cardSize) ? saved.cardSize : defaults.cardSize,
-    rows:Number.isInteger(saved.rows) && saved.rows >= 1 && saved.rows <= 6 ? saved.rows : defaults.rows,
     previews:typeof saved.previews === 'boolean' ? saved.previews : defaults.previews,
-    tallJobCard:saved.tallJobCard !== false,
     monitorChart:saved.monitorChart !== false,
     chartLayout:saved.chartLayout === 'separate' ? 'separate' : 'shared',
     chartRange:[5,15,30].includes(saved.chartRange) ? saved.chartRange : defaults.chartRange,
     chartLines:chartLines.length ? chartLines : chartLineKeys,
-    printerDetails:saved.printerDetails !== false,
-    fleetDetails:saved.fleetDetails !== false,
-    fleetWaitForRemoval:saved.fleetWaitForRemoval !== false,
-    historyTotals:saved.historyTotals !== false
+    fleetWaitForRemoval:saved.fleetWaitForRemoval !== false
   };
 }
 let display = readDisplaySettings();
@@ -1747,18 +1842,14 @@ function applyDisplayStyles() {
   const root = document.documentElement;
   root.dataset.theme = resolvedTheme(display.theme, navigator.userAgent, systemTheme.matches);
   root.dataset.monitorLayout = display.monitorLayout;
-  root.dataset.density = display.density;
   root.dataset.cardSize = display.cardSize;
-  root.dataset.tallJobCard = display.tallJobCard ? 'on' : 'off';
-  root.dataset.fleetDetails = display.fleetDetails ? 'on' : 'off';
   el('temperaturesPanel').hidden = !display.monitorChart;
-  el('printerDetails').hidden = !display.printerDetails;
-  el('historyTotals').hidden = !display.historyTotals;
+  for (const button of document.querySelectorAll('.reading-trend-button')) button.hidden = !display.monitorChart;
 }
 applyDisplayStyles();
-let pageSize = display.rows * 4;
+let pageSize = 12;
 let view = location.hash === '#history' ? 'history' : ['#allPrinters', '#printJobs'].includes(location.hash) ? 'fleet'
-  : !['#monitor', '#files-section'].includes(location.hash) && localStorage.getItem('ff-fleet') === '1' ? 'fleet' : 'monitor';
+  : !['#monitor', '#files-section', '#setup-camera'].includes(location.hash) && localStorage.getItem('ff-fleet') === '1' ? 'fleet' : 'monitor';
 let openFleetFiles = location.hash === '#files-section';
 let lastObservation = null;
 let connectionFailure = '';
@@ -1801,7 +1892,7 @@ async function diagnose(host) {
     url.searchParams?.set('capabilities','1');
     const data = await postLocal('diagnostics', url);
     if (!current()) return;
-    showInfo(t("Device capabilities"), ['FlashForge Device Tab 1.16.0' + (data.orca ? ' · OrcaSlicer ' + data.orca : ''),
+    showInfo(t("Device capabilities"), ['FlashForge Device Tab 1.17.0' + (data.orca ? ' · OrcaSlicer ' + data.orca : ''),
       [data.model,data.firmware].filter(Boolean).join(' · '),
       t("Transport: {transport}", {transport:data.transport}), t("Status: received"),
       t("Authenticated readings: {availability}", {availability:data.authenticated ? t("available") : t("unavailable")}),
@@ -2047,6 +2138,8 @@ const chartDuration = () => Number(chartRange.value) * 60000;
 let temperatures = [];
 let chartEnd = 0;
 const shortTime = new Intl.DateTimeFormat(formatLocales, {hour: '2-digit', minute: '2-digit'});
+const sampleTime = new Intl.DateTimeFormat(formatLocales, {hour:'2-digit', minute:'2-digit', second:'2-digit'});
+const sampleDegrees = new Intl.NumberFormat(formatLocales, {maximumFractionDigits:2});
 const historyTime = new Intl.DateTimeFormat(formatLocales, {dateStyle: 'short', timeStyle: 'short'});
 
 function setTemperatureTrend(text, compact = text) {
@@ -2147,9 +2240,20 @@ function drawTemperaturePlot(canvas, series, samples, start, end, title) {
     ctx.stroke();
     ctx.fillText(Math.round(value) + '°', 5, y(value) + 4);
   }
-  ctx.fillText(shortTime.format(start), left, height - 5);
-  const current = shortTime.format(end);
-  ctx.fillText(current, right - ctx.measureText(current).width, height - 5);
+  const labelWidth = Math.max(ctx.measureText(shortTime.format(start)).width,
+    ctx.measureText(shortTime.format(end)).width);
+  const minimumInterval = (end - start) * (labelWidth + 12) / Math.max(1, right - left);
+  const interval = [1,2,5,10,15].map(minutes => minutes * 60000)
+    .find(step => step >= minimumInterval) || 30 * 60000;
+  for (let time = Math.ceil(start / interval) * interval; time <= end; time += interval) {
+    const position = x(time), label = shortTime.format(time);
+    const halfWidth = ctx.measureText(label).width / 2;
+    ctx.beginPath();
+    ctx.moveTo(position, top);
+    ctx.lineTo(position, bottom);
+    ctx.stroke();
+    ctx.fillText(label, Math.min(width - 2 * halfWidth - 2, position - halfWidth), height - 5);
+  }
   if (!samples.some(sample => series.some(({field}) => Number.isFinite(sample[field])))) {
     const label = t("Waiting for temperature readings");
     ctx.fillText(label, Math.max(left + 5, (width - ctx.measureText(label).width) / 2), height / 2);
@@ -2207,18 +2311,31 @@ function updateLegend() {
 }
 function sampleTemperaturePlot(event) {
   const canvas = event.currentTarget;
+  const label = el('chartSample');
   const range = chartDuration();
-  const t = chartEnd - range + range * (event.offsetX - 41) / Math.max(1,canvas.clientWidth - 57);
-  const s = temperatures.reduce((a,b) => !a || Math.abs(b.t-t)<Math.abs(a.t-t) ? b:a,null);
-  const readings = s && Math.abs(s.t-t)<18000 ? visibleTemperatureSeries()
-    .filter(line => Number.isFinite(s[line.field])
-      && (display.chartLayout === 'shared' || line.nozzle === (canvas === chart)))
-    .map(line => line.label + ' ' + plain(s[line.field]) + ' °C') : [];
-  el('chartSample').textContent = readings.length ? [shortTime.format(s.t), ...readings].join(' · ') : '';
+  const start = chartEnd - range;
+  const fraction = (event.offsetX - 41) / Math.max(1, canvas.clientWidth - 57);
+  const time = start + range * fraction;
+  const series = visibleTemperatureSeries().filter(line =>
+    display.chartLayout === 'shared' || line.nozzle === (canvas === chart));
+  let nearest = null, distance = 9000;
+  if (fraction >= 0 && fraction <= 1) {
+    for (const sample of temperatures) {
+      const difference = Math.abs(sample.t - time);
+      if (sample.t < start || sample.t > chartEnd || difference >= distance
+          || !series.some(({field}) => Number.isFinite(sample[field]))) continue;
+      nearest = sample;
+      distance = difference;
+    }
+  }
+  label.textContent = nearest ? [sampleTime.format(nearest.t), ...series
+    .filter(({field}) => Number.isFinite(nearest[field]))
+    .map(({field,label}) => label + ' ' + sampleDegrees.format(nearest[field]) + ' °C')].join(' · ') : '';
 }
 for (const canvas of [chart, chartBed]) {
   canvas.onpointermove = sampleTemperaturePlot;
-  canvas.onpointerleave = () => {el('chartSample').textContent = '';};
+  canvas.onpointerup = sampleTemperaturePlot;
+  canvas.onpointerleave = event => {if (event.pointerType !== 'touch') el('chartSample').textContent = '';};
 }
 let nativeToken = '';
 function updateDestination(data) {
@@ -2653,6 +2770,31 @@ const resumeKey = cameraStorageKey + '-resume';
 try { resumeCamera = localStorage.getItem(resumeKey) === '1'; } catch {}
 try { cameraUrl.value = localStorage.getItem(cameraStorageKey) || ''; } catch {}
 
+const cameraOnPrint = el('cameraOnPrint');
+const onPrintKey = cameraStorageKey + '-on-print';
+try {cameraOnPrint.checked = localStorage.getItem(onPrintKey) === '1';} catch {}
+let printCameraStarted = false, resumePrintCamera = false;
+function followPrintCamera() {
+  if (!cameraOnPrint.checked) return;
+  if (!printingNow) {
+    if (printCameraStarted) stopCamera();
+    printCameraStarted = false;
+    return;
+  }
+  if (printCameraStarted || el('monitor').hidden || document.hidden) return;
+  if (!managedCamera && !cameraUrl.value.trim()) return;
+  printCameraStarted = true;
+  el('cameraForm').requestSubmit();
+}
+cameraOnPrint.onchange = () => {
+  try {localStorage.setItem(onPrintKey,cameraOnPrint.checked ? '1' : '0');} catch {}
+  printCameraStarted = false;
+  if (cameraOnPrint.checked) {
+    rememberCamera(false);
+    if (!printingNow) stopCamera();
+  }
+  followPrintCamera();
+};
 function rememberCamera(value) {
   resumeCamera = value;
   try { localStorage.setItem(resumeKey, value ? '1' : '0'); } catch {}
@@ -2678,6 +2820,7 @@ function showMonitorCameraFrame(visible) {
 }
 
 function stopCamera(message = '', suspend = false) {
+  resumePrintCamera = suspend && Boolean(cameraSession);
   if (!suspend) {
     if (managedCamera) rememberCamera(false);
     directCameraSource = '';
@@ -2761,7 +2904,7 @@ async function startManagedCamera() {
   if (cameraSession) return;
   const session = new AbortController();
   cameraSession = session;
-  rememberCamera(true);
+  rememberCamera(!cameraOnPrint.checked);
   showCameraConnection(true);
   cameraStatus.textContent = t("Opening Creator 5 Pro camera…");
   const frameTimeout = () => stopCamera(t("No camera frame received. Connect to try again."));
@@ -2774,7 +2917,7 @@ async function startManagedCamera() {
       cameraFrame = blob;
       updateSharedJobCamera();
       showMonitorCameraFrame(true);
-      cameraStatus.textContent = '';
+      cameraStatus.textContent = t("Camera frame received.");
       clearTimeout(cameraTimeout);
       cameraTimeout = setTimeout(frameTimeout, 10000);
     });
@@ -2790,10 +2933,11 @@ function syncCameraView() {
     if (cameraSettings.open) cameraSettings.close();
   }
   const visible = !document.hidden && (shared || monitorVisible);
+  if (visible && statusAvailable && printingNow) followPrintCamera();
   if (!visible) {
     if (cameraSession || cameraImage.hasAttribute('src')) stopCamera('', true);
   } else if (managedCamera) {
-    if (resumeCamera) startManagedCamera();
+    if (resumeCamera || (cameraOnPrint.checked && printingNow && printCameraStarted && resumePrintCamera)) startManagedCamera();
   } else if (directCameraSource && !cameraImage.hasAttribute('src')) {
     startDirectCamera();
   }
@@ -2809,6 +2953,7 @@ window.addEventListener('pagehide', () => stopCamera('', true));
 window.addEventListener('pageshow', syncCameraView);
 el('cameraForm').onsubmit = event => {
   event.preventDefault();
+  if (cameraOnPrint.checked && printingNow) printCameraStarted = true;
   if (managedCamera) { startManagedCamera(); return; }
   let url;
   try { url = new URL(cameraUrl.value.trim()); } catch {}
@@ -2824,14 +2969,14 @@ cameraImage.onload = () => {
   if (managedCamera || !cameraImage.hasAttribute('src')) return;
   showMonitorCameraFrame(true);
   clearTimeout(cameraTimeout);
-  cameraStatus.textContent = '';
+  cameraStatus.textContent = t("Camera frame received.");
 };
 cameraImage.onerror = () => {
   if (cameraImage.hasAttribute('src')) stopCamera(t("Could not open the MJPEG stream. Check the camera URL."));
 };
 el('cameraStop').onclick = () => stopCamera();
 // Both layouts share the same elements, listeners, camera session and request targets.
-const panelDefaults = {printerDetails:false, manualPanel:true, readingsPanel:true,
+const panelDefaults = {historyTotals:true, printerDetails:false, manualPanel:true, readingsPanel:true,
   temperaturesPanel:true, 'files-section':true};
 let mountedLayout = null;
 let printingNow = false;
@@ -2845,6 +2990,23 @@ manualTitle.append(printingNote);
 const classicNativeTitle = nativePage.textContent;
 const monitorMain = document.querySelector('#monitor .monitor-main');
 const sidebar = el('printerTools');
+const temperaturesPanel = el('temperaturesPanel');
+const trendButtons = document.querySelectorAll('.reading-trend-button');
+for (const button of trendButtons) {
+  button.setAttribute('aria-expanded', String(temperaturesPanel.open));
+  button.onclick = () => {
+    if (!temperaturesPanel.open && button.contains(el('nozzleTrend'))) {
+      const picker = el('chartTool');
+      const field = el('singleNozzle').dataset.field;
+      if ([...picker.options].some(option => option.value === field)) {
+        picker.value = field;
+        picker.onchange();
+      }
+    }
+    temperaturesPanel.open = !temperaturesPanel.open;
+    if (temperaturesPanel.open) temperaturesPanel.scrollIntoView({block:'nearest'});
+  };
+}
 const nativeHome = nativePage.parentElement;
 const jobTools = el('cameraOpen').parentElement;
 const originalLabels = new Map(['readouts-title','fanReading','speedReading'].map(id => {
@@ -2882,7 +3044,10 @@ for (const id of Object.keys(panelDefaults)) {
       return;
     }
     try { localStorage.setItem(panelKey(id), node.open ? 'open' : 'closed'); } catch {}
-    if (id === 'temperaturesPanel' && node.open) drawChart();
+    if (id === 'temperaturesPanel') {
+      for (const button of trendButtons) button.setAttribute('aria-expanded', String(node.open));
+      redrawTemperatureChart();
+    }
   };
 }
 function applyMonitorLayout() {
@@ -2967,9 +3132,6 @@ function drawReadingTrends() {
   }
 }
 applyMonitorLayout();
-el('displayMonitorLayout').onchange = () => {
-  el('displayTallJobCard').disabled = el('displayMonitorLayout').value === 'camera';
-};
 el('history').ontoggle = () => {
   if (!el('history').open) stopHistoryImages();
   else updateHistory();
@@ -3174,6 +3336,7 @@ async function updateStatus() {
     updateJob(data);
     syncManualPanel(Boolean(data.active || ['PAUSED','PAUSING'].includes(data.state)));
     managedCamera = Boolean(data.managedCamera);
+    if (!printingNow) followPrintCamera();
     cameraUrl.hidden = managedCamera;
     cameraUrl.disabled = managedCamera;
     document.querySelector('label[for="cameraUrl"]').hidden = managedCamera;
@@ -3217,6 +3380,10 @@ async function updateStatus() {
     polling = false;
   }
   updateTools();
+  if (statusAvailable && location.hash === '#setup-camera' && !document.querySelector('dialog[open]')) {
+    window.history.replaceState(null, '', '#monitor');
+    cameraSettings.showModal();
+  }
 }
 
 function updatePrinter(data) {
@@ -3671,7 +3838,10 @@ const fileGrid = el('files');
 function catalogPageSize() {
   if (!fileGrid.clientWidth) return pageSize;
   const columns = getComputedStyle(fileGrid).gridTemplateColumns.split(' ').length;
-  return columns * display.rows;
+  const cardWidth = fileGrid.clientWidth / Math.max(1,columns);
+  const rowHeight = 62 + (display.previews ? cardWidth / 1.65 : 0);
+  const rows = Math.max(1,Math.min(6,Math.floor((innerHeight - 250) / rowHeight)));
+  return columns * rows;
 }
 
 function renderFiles(nextPageSize = catalogPageSize()) {
@@ -3700,10 +3870,12 @@ function renderFiles(nextPageSize = catalogPageSize()) {
   if (display.previews) loadPreviews(entries, version);
 }
 
-new ResizeObserver(() => {
+function resizeCatalog() {
   const size = catalogPageSize();
   if (size !== pageSize) renderFiles(size);
-}).observe(fileGrid);
+}
+new ResizeObserver(resizeCatalog).observe(fileGrid);
+window.addEventListener('resize',resizeCatalog);
 
 async function refreshFiles() {
   if (el('refresh').disabled || fileUploadBusy) return;
@@ -4604,6 +4776,7 @@ el('cameraSnapshot').onclick = downloadSnapshot;
 function printerRow(entry = {}, wizard = false) {
   const row = document.createElement('fieldset');
   row.className = 'printer-fields';
+  const creator = /^(?:flashforge\s+)?creator\s*5(?:\s*pro)?$/i;
   const fields = {name:t("Name"),host:t("IPv4 address"),serial:t("Serial number"),code:'CheckCode'};
   if (wizard) fields.name = t("Name (optional)");
   for (const key of wizard ? ['host','code','serial','name'] : Object.keys(fields)) {
@@ -4613,44 +4786,91 @@ function printerRow(entry = {}, wizard = false) {
     if (key === 'host') input.required = true;
     label.append(input);row.append(label);
   }
-  if (wizard) {
-    const hint = document.createElement('p');
-    hint.className = 'caption';
-    hint.textContent = t("Find the IP address and CheckCode in the printer’s network settings, and the serial number in its device information or on its label.")
-      + ' ' + t("For Creator 5 and 5 Pro, enable LAN-only mode and enter both CheckCode and serial number.");
-    row.append(hint);
-  }
   const check=document.createElement('button'), remove=document.createElement('button'), status=document.createElement('p');
   check.type=remove.type='button';check.textContent=t("Check connection");remove.textContent=t("Remove");
   check.dataset.icon='find';remove.dataset.icon='remove';
+  const needsCreatorDetails = () => creator.test(row.dataset.model || '');
+  const readsSerialAutomatically = () => /^(?:adventurer5m(?:pro)?|ad5m(?:pro)?|ad5x|adventurer5x)$/i.test(
+    (row.dataset.model || '').replace(/[\s_-]/g, '').replace(/^flashforge/i, ''));
+  const input = key => row.querySelector('[data-key="' + key + '"]');
+  let credentialHint, extra;
+  function showCredentials(show, offer = false) {
+    input('code').parentElement.hidden = !show;
+    input('serial').parentElement.hidden = !show || readsSerialAutomatically();
+    credentialHint.hidden = !show;
+    row.querySelector('.address-hint').hidden = show;
+    extra.hidden = show || !offer;
+  }
+  if (wizard) {
+    row.dataset.model = entry.name || '';
+    const hint = document.createElement('p');
+    hint.className = 'caption address-hint';
+    hint.textContent = t("Find the IP address in the printer’s network settings.");
+    credentialHint = document.createElement('p');
+    credentialHint.className = 'caption';
+    credentialHint.textContent = t("Find the IP address and CheckCode in the printer’s network settings, and the serial number in its device information or on its label.")
+      + ' ' + t("For Creator 5 and 5 Pro, enable LAN-only mode and enter both CheckCode and serial number.");
+    extra = document.createElement('button');
+    extra.type = 'button';
+    extra.textContent = t("Enter CheckCode");
+    extra.onclick = () => {showCredentials(true);input('code').focus();};
+    row.append(hint,credentialHint,extra);
+    showCredentials(needsCreatorDetails() || Boolean(entry.code || entry.serial));
+  }
   status.className='caption printer-check-status';
   status.setAttribute('role','status');
   let revision = 0;
-  row.oninput = () => { revision++; status.textContent = ''; };
+  function checked(value) {
+    row.dataset.checked = value;
+    if (wizard === true) syncSetupNext();
+  }
+  row.oninput = event => {
+    if (event.target === input('name')) return;
+    revision++;
+    status.textContent = '';
+    checked('');
+    if (wizard && event.target === input('host')) {
+      row.dataset.model = '';
+      input('code').value = input('serial').value = '';
+      showCredentials(false);
+    }
+  };
   check.onclick = async () => {
     const attempt = ++revision;
     const current = () => row.isConnected && row.closest('dialog')?.open && revision === attempt;
     const values = printerValues(row);
+    if (!values.host) {input('host').focus();input('host').reportValidity();return;}
+    if (wizard && needsCreatorDetails() && (!values.code || !values.serial)) {
+      status.textContent = t("For Creator 5 and 5 Pro, enable LAN-only mode and enter both CheckCode and serial number.");
+      showCredentials(true);
+      input(values.code ? 'serial' : 'code').focus();
+      return;
+    }
     check.disabled = true;
+    checked('');
     status.dataset.result = '';
     status.textContent = t("Checking connection…");
     try {
       const data = await postLocal('test-printer', undefined, values);
       if (current()) {
+        row.dataset.model = data.model || '';
+        if (wizard) showCredentials(!input('code').parentElement.hidden, readsSerialAutomatically());
         status.dataset.result = 'success';
-        status.textContent = t("Connected · {transport}", {transport:data.transport});
+        status.textContent = [data.model,t("Connected · {transport}", {transport:data.transport})].filter(Boolean).join(' · ');
+        checked('yes');
       }
     } catch (error) {
       if (current()) {
         status.dataset.result = 'error';
         status.textContent = error.message;
+        if (wizard && input('code').parentElement.hidden) showCredentials(false,true);
       }
     }
     finally { check.disabled = false; }
   };
   remove.onclick=()=>row.remove();
   row.append(check);
-  if (!wizard) row.append(remove);
+  if (wizard !== true) row.append(remove);
   row.append(status);
   return row;
 }
@@ -4661,7 +4881,11 @@ function fieldPrinters() {
   return Array.from(el('printerFields').children, printerValues);
 }
 function setRows(entries) {el('printerFields').replaceChildren(...entries.map(entry => printerRow(entry)));}
-el('addPrinter').onclick=()=>el('printerFields').append(printerRow());
+el('addPrinter').onclick = () => {
+  const row = printerRow({}, 'add');
+  el('printerFields').append(row);
+  row.querySelector('[data-key="host"]').focus();
+};
 async function printerCandidates(list, status, current, choose, exclude = () => []) {
   list.replaceChildren();
   status.textContent = t("Searching…");
@@ -4690,11 +4914,11 @@ el('findPrinters').onclick = async () => {
   try {
     await printerCandidates(el('discoveredPrinters'), el('settingsStatus'), current, printer => {
       if (fieldPrinters().some(entry => entry.host === printer.host)) return;
-      const row = printerRow(printer);
+      const row = printerRow(printer, 'add');
       const empty = [...el('printerFields').children].find(fieldset => Object.values(printerValues(fieldset)).every(value => !value));
       if (empty) empty.replaceWith(row);
       else el('printerFields').append(row);
-      row.querySelector('[data-key="code"]').focus();
+      row.querySelector('[data-key="host"]').focus();
     }, () => fieldPrinters().map(printer => printer.host));
   } finally {
     if (revision === settingsRevision) button.disabled = false;
@@ -4715,51 +4939,112 @@ function placementHint(select, hint) {
     ? t("Saved. Restart OrcaSlicer to apply the change.")
     : t("Save this setting, then restart OrcaSlicer to switch tabs.");
 }
-el('displayPlacement').onchange = () => placementHint(el('displayPlacement'), el('displayPlacementHint'));
-el('setupPlacement').onchange = () => placementHint(el('setupPlacement'), el('setupPlacementHint'));
+const displayPlacements = [...document.querySelectorAll('[name="displayPlacement"]')];
+const selectedPlacement = () => displayPlacements.find(option => option.checked);
+function updateDisplayPlacement() {
+  placementHint(selectedPlacement(), el('displayPlacementHint'));
+}
+for (const option of displayPlacements) option.onchange = updateDisplayPlacement;
+
 
 const setupDialog = el('setupDialog');
 const setupFields = el('setupPrinterFields');
 const setupStatus = el('setupStatus');
+const setupPlacements = [...setupDialog.querySelectorAll('[name="setupPlacement"]')];
+const setupPlacement = () => setupPlacements.find(option => option.checked);
 const setupSeenKey = 'ff-first-printer-setup-seen';
 let setupRevision = 0;
 let savingSetup = false;
-function setupStep(printer) {
-  el('setupPlacementStep').hidden = printer;
-  el('setupPrinterStep').hidden = !printer;
-  el('setupNext').hidden = printer;
-  el('setupBack').hidden = !printer;
-  el('setupSave').hidden = !printer || setupFields.hidden;
-  setupStatus.textContent = '';
-  if (printer) (setupFields.hidden ? el('setupFind') : setupFields.querySelector('[data-key="host"]')).focus();
-  else el('setupPlacement').focus();
+let setupStepName = 'printer';
+let setupPlacementOnly = false;
+let setupMonitor = null;
+function syncSetupNext() {
+  el('setupNext').disabled = setupFields.firstElementChild?.dataset.checked !== 'yes';
 }
-function openSetup(data) {
-  if (setupDialog.open || settingsDialog.open || data.printers.length) return;
+for (const option of setupPlacements) {
+  option.onchange = () => placementHint(setupPlacement(), el('setupPlacementHint'));
+}
+function setupStep(step) {
+  setupStepName = step;
+  for (const [name,id] of [['printer','setupPrinterStep'],['placement','setupPlacementStep'],['complete','setupCompleteStep']])
+    el(id).hidden = step !== name;
+  el('setupNext').hidden = step !== 'printer';
+  el('setupBack').hidden = step !== 'placement' || setupPlacementOnly;
+  el('setupSave').hidden = step !== 'placement';
+  el('setupCancel').hidden = step === 'complete';
+  el('setupFinish').hidden = step !== 'complete';
+  el('setupCamera').hidden = step !== 'complete' || !setupMonitor || setupPlacementOnly;
+  setupStatus.textContent = '';
+  syncSetupNext();
+  if (step === 'printer' && !el('setupTargetLabel').hidden) setupTarget.focus();
+  else if (step === 'printer') (setupFields.hidden ? el('setupFind') : setupFields.querySelector('[data-key="host"]')).focus();
+  else if (step === 'placement') setupPlacement().focus();
+  else el('setupFinish').focus();
+}
+let setupDraft = null;
+const setupTarget = el('setupTarget');
+function chooseSetupTarget() {
   setupRevision++;
-  readPlacement(data);
-  el('setupPlacement').value = placementState.saved;
-  placementHint(el('setupPlacement'), el('setupPlacementHint'));
-  setupFields.replaceChildren(printerRow({host:data.setupHost || ''}, true));
-  setupFields.hidden = !data.setupHost;
+  el('setupFind').disabled = false;
+  const entry = setupDraft[Number(setupTarget.value)] || {};
+  setupFields.replaceChildren(printerRow(entry, true));
+  setupFields.hidden = false;
+  el('setupCandidates').replaceChildren();
+  setupStatus.textContent = '';
+  syncSetupNext();
+}
+setupTarget.onchange = chooseSetupTarget;
+function openSetup(data, fromSettings = false) {
+  if (setupDialog.open || (settingsDialog.open && !fromSettings)) return;
+  setupDraft = fromSettings ? data.printers : null;
+  el('setupSave').textContent = fromSettings ? t("Save all settings") : t("Save");
+  el('setupManual').hidden = fromSettings;
+  el('setupTargetLabel').hidden = !fromSettings || !data.printers.length;
+  setupTarget.replaceChildren();
+  if (fromSettings) {
+    for (const [index,entry] of data.printers.entries())
+      setupTarget.add(new Option([entry.name,entry.host].filter(Boolean).join(' · ') || t("Add printer"),index));
+    setupTarget.add(new Option(t("Add printer"),-1));
+    const host = selectedPrinter || location.pathname.split('/')[1];
+    setupTarget.value = String(data.printers.length ? Math.max(0,data.printers.findIndex(p => p.host === host)) : -1);
+  }
+  setupRevision++;
+  setupPlacementOnly = !fromSettings && Boolean(data.printers.length);
+  setupMonitor = null;
+  if (!fromSettings) readPlacement(data);
+  const targetPlacement = fromSettings ? selectedPlacement().value : placementState.saved;
+  for (const option of setupPlacements) option.checked = option.value === targetPlacement;
+  placementHint(setupPlacement(), el('setupPlacementHint'));
+  el('setupTitle').textContent = fromSettings ? t("Setup wizard") : setupPlacementOnly ? t("Tab placement") : t("Set up your first printer");
+  setupFields.replaceChildren(...(setupPlacementOnly || fromSettings ? [] : [printerRow({host:data.setupHost || ''}, true)]));
+  setupFields.hidden = setupPlacementOnly || !data.setupHost;
   el('setupCandidates').replaceChildren();
   el('setupFind').disabled = false;
+  if (fromSettings) chooseSetupTarget();
   setupDialog.showModal();
-  setupStep(false);
-  try { localStorage.setItem(setupSeenKey, '1'); } catch {}
+  setupStep(setupPlacementOnly ? 'placement' : 'printer');
+  if (!fromSettings && !setupPlacementOnly) try { localStorage.setItem(setupSeenKey, '1'); } catch {}
+}
+function showSetupLanding(hasPrinters) {
+  setupRequired = !hasPrinters;
+  el('openSetup').hidden = !setupRequired;
+  el('openSetupPlacement').hidden = setupRequired;
+  el('setupPageTitle').textContent = setupRequired ? t("Set up your first printer") : 'FlashForge Device Tab';
+  const outcome = el('setupOutcome');
+  outcome.hidden = !setupTab || setupRequired;
+  if (!outcome.hidden) outcome.textContent = placementState.saved !== placementState.active
+    ? t("Saved. Restart OrcaSlicer to apply the change.")
+    : placementState.active === 'flashforge' ? t("Open the FlashForge tab to see the monitor.")
+    : t("Select a printer profile that uses the FlashForge host.");
 }
 async function startSetup(manual = false) {
   try {
     const data = await getJson('/settings');
     readPlacement(data);
-    setupRequired = !data.printers.length;
-    el('openSetup').hidden = !setupRequired;
+    showSetupLanding(Boolean(data.printers.length));
     applyView();
     if (data.printers.length) {
-      if (setupTab && placementState.active === 'device' && placementState.saved === 'device') {
-        el('setupOutcome').hidden = false;
-        el('setupOutcome').textContent = t("Select a printer profile that uses the FlashForge host.");
-      }
+      if (manual) openSetup(data);
       return;
     }
     if (manual || new URL(location.href).searchParams.has('wizard') || !localStorage.getItem(setupSeenKey)) openSetup(data);
@@ -4771,13 +5056,16 @@ async function startSetup(manual = false) {
   }
 }
 el('openSetup').onclick = () => startSetup(true);
+el('openSetupPlacement').onclick = () => startSetup(true);
 el('setupCancel').onclick = () => setupDialog.close();
-setupDialog.addEventListener('cancel', event => { if (savingSetup) event.preventDefault(); });
-el('setupNext').onclick = () => setupStep(true);
-el('setupBack').onclick = () => setupStep(false);
+setupDialog.addEventListener('cancel', event => {
+  if (savingSetup || setupStepName === 'complete') event.preventDefault();
+  if (!savingSetup && setupStepName === 'complete') finishSetup();
+});
+el('setupNext').onclick = () => {if (!el('setupNext').disabled) setupStep('placement');};
+el('setupBack').onclick = () => setupStep('printer');
 el('setupManual').onclick = () => {
   setupFields.hidden = false;
-  el('setupSave').hidden = false;
   setupFields.querySelector('[data-key="host"]').focus();
 };
 el('setupFind').onclick = async () => {
@@ -4787,43 +5075,103 @@ el('setupFind').onclick = async () => {
   button.disabled = true;
   try {
     await printerCandidates(el('setupCandidates'), setupStatus, current, printer => {
+      if (setupDraft) {
+        const index = setupDraft.findIndex(entry => entry.host === printer.host);
+        setupTarget.value = String(index);
+        printer = setupDraft[index] || printer;
+      }
       setupFields.replaceChildren(printerRow(printer, true));
       setupFields.hidden = false;
-      el('setupSave').hidden = false;
-      setupFields.querySelector('[data-key="code"]').focus();
+      syncSetupNext();
+      setupFields.querySelector('[data-key="host"]').focus();
     });
   } finally {
     if (revision === setupRevision) button.disabled = false;
   }
 };
+function finishSetup(camera = false) {
+  const monitor = setupMonitor;
+  setupMonitor = null;
+  setupDialog.close();
+  if (monitor) {
+    if (setupDraft && !setupTab && monitor.pathname === location.pathname && monitor.search === location.search) {
+      view = 'monitor';
+      window.history.replaceState(null,'','#monitor');
+      applyView();
+    }
+    if (camera) monitor.hash = '#setup-camera';
+    if (monitor.pathname !== location.pathname || monitor.search !== location.search) {
+      location.replace(monitor);
+      return;
+    }
+    if (camera && !cameraSettings.open) cameraSettings.showModal();
+  }
+  if (!setupTab) updateStatus();
+}
+el('setupCamera').onclick = () => finishSetup(true);
+el('setupFinish').onclick = () => finishSetup();
+setupDialog.addEventListener('close', () => {
+  if (!setupDialog.open) {
+    setupRevision++;
+    setupDraft = null;
+    setupTarget.replaceChildren();
+    setupFields.replaceChildren();
+    el('setupCandidates').replaceChildren();
+  }
+});
 el('setupForm').onsubmit = async event => {
   event.preventDefault();
-  if (!setupDialog.open || savingSetup || el('setupSave').hidden) return;
-  const host = setupFields.querySelector('[data-key="host"]');
-  if (!host.value.trim()) { host.focus(); host.reportValidity(); return; }
+  if (!setupDialog.open || savingSetup || setupStepName !== 'placement'
+      || (!setupPlacementOnly && setupFields.firstElementChild?.dataset.checked !== 'yes')) return;
   savingSetup = true;
   const form = el('setupForm');
   form.inert = true;
   setupStatus.textContent = t("Saving…");
   try {
-    const data = await postLocal('settings', endpoint('/settings'), {
-      printers:[printerValues(setupFields)], placement:el('setupPlacement').value, first:true
-    });
-    readPlacement(data);
-    setupDialog.close();
-    if (setupTab && !new URL(location.href).searchParams.has('wizard') && data.setupHost === data.endpoint) {
-      location.replace('/' + encodeURIComponent(data.endpoint) + '/');
-    } else if (setupTab) {
-      await startSetup();
-    } else {
-      await updateTools();
-      await updateStatus();
+    if (setupDraft) {
+      const entry = printerValues(setupFields);
+      const index = Number(setupTarget.value);
+      if (setupDraft.some((printer,i) => i !== index && printer.host === entry.host)) {
+        setupStep('printer');
+        setupTarget.focus();
+        throw Error(t("This address is already in the list.") + ' ' + entry.host);
+      }
+      const latest = await getJson('/settings');
+      if (formatPrinters(latest.printers) !== printerSettingsSnapshot || latest.savedPlacement !== placementState.saved)
+        throw Error(t("The printer list changed. Reopen settings."));
+      const printers = setupDraft.slice();
+      printers[index < 0 ? printers.length : index] = entry;
+      setRows(printers);
+      if (el('bulk').open) el('printersText').value = formatPrinters(printers);
+      for (const option of displayPlacements) option.checked = option.value === setupPlacement().value;
+      updateDisplayPlacement();
+      await saveSettings(entry.host);
+      return;
     }
+    const payload = {placement:setupPlacement().value};
+    if (!setupPlacementOnly) Object.assign(payload, {printers:[printerValues(setupFields)],first:true});
+    const data = await postLocal('settings', endpoint('/settings'), payload);
+    readPlacement(data);
+    showSetupLanding(true);
+    setupMonitor = null;
+    const pending = placementState.active !== placementState.saved;
+    if (!setupPlacementOnly && !pending && data.endpoint) {
+      if (placementState.active === 'flashforge') setupMonitor = new URL('/flashforge/', location.href);
+      else if (data.setupHost === data.endpoint) setupMonitor = new URL('/' + encodeURIComponent(data.endpoint) + '/', location.href);
+    }
+    el('setupCompletePrinter').textContent = setupPlacementOnly ? t("Tab placement")
+      : [setupFields.firstElementChild.dataset.model,data.endpoint].filter(Boolean).join(' · ');
+    el('setupCompleteHint').textContent = pending ? t("Saved. Restart OrcaSlicer to apply the change.")
+      : placementState.active === 'flashforge' ? t("Open the FlashForge tab to see the monitor.")
+      : setupMonitor ? t("Opened FlashForge Device Tab in the Printer tab.")
+      : t("Select a printer profile that uses the FlashForge host.");
+    setupStep('complete');
   } catch (error) {
     setupStatus.textContent = error.message || t("Could not save the settings.");
   } finally {
     form.inert = false;
     savingSetup = false;
+    if (setupStepName === 'complete') el('setupFinish').focus();
   }
 };
 
@@ -4870,6 +5218,49 @@ el('exportSettings').onclick = async () => {
     downloadData('flashforge-preferences.json','application/json',JSON.stringify(preferences,null,2));
   } catch {el('settingsSaveStatus').textContent=t("Could not read the settings.");}
 };
+let draftRange, importedAlerts = null;
+function fillDisplay(prefs,cameras) {
+  draftRange = prefs.chartRange;
+  el('settingsForm').elements.namedItem('displayMonitorLayout').value = prefs.monitorLayout;
+  el('displayTheme').value = prefs.theme;
+  el('settingsForm').elements.namedItem('displayCardSize').value = prefs.cardSize;
+  el('displayPreviews').checked = prefs.previews;
+  el('displayMonitorChart').checked = prefs.monitorChart;
+  el('displayChartLayout').value = prefs.chartLayout;
+  for (const choice of chartChoices) choice.checked = prefs.chartLines.includes(choice.dataset.chartChoice);
+  el('settingsForm').elements.namedItem('displayFleetCameras').value = cameras;
+  el('displayFleetWaitForRemoval').checked = prefs.fleetWaitForRemoval;
+}
+el('resetDisplay').onclick = () => {
+  fillDisplay({...defaults,fleetWaitForRemoval:el('displayFleetWaitForRemoval').checked},el('settingsForm').elements.namedItem('displayFleetCameras').value);
+  el('settingsSaveStatus').textContent = t("Reset appearance") + ' · ' + t("Save");
+};
+el('importSettings').onclick = () => el('preferencesFile').click();
+el('preferencesFile').onchange = async event => {
+  const file = event.target.files[0], revision = settingsRevision;
+  event.target.value = '';
+  if (!file) return;
+  try {
+    if (file.size > 65536) throw Error();
+    const data = JSON.parse(await file.text());
+    if (revision !== settingsRevision || !settingsDialog.open || savingSettings) return;
+    if (data.version !== 1 || !['camera','classic'].includes(data.display?.monitorLayout)
+        || !['all','printing','off'].includes(data.cameras) || !['device','flashforge'].includes(data.placement)
+        || !data.alerts || typeof data.alerts !== 'object') throw Error();
+    const alerts = {};
+    for (const key of ['finished','cancelled','error','offline','firstLayer','paused','attention','archive','capture'])
+      if (typeof data.alerts[key] === 'boolean') alerts[key] = data.alerts[key];
+    fillDisplay(normalizeDisplay(data.display),data.cameras);
+    for (const option of displayPlacements) option.checked = option.value === data.placement;
+    updateDisplayPlacement();
+    if ('archive' in alerts) el('archivePreviews').checked = alerts.archive;
+    if ('capture' in alerts) el('captureFinish').checked = alerts.capture;
+    delete alerts.archive;
+    delete alerts.capture;
+    importedAlerts = alerts;
+    el('settingsSaveStatus').textContent = [t("Import preferences"),t("Notifications"),t("Tab placement"),t("Save")].join(' · ');
+  } catch {el('settingsSaveStatus').textContent = t("Could not read the settings.");}
+};
 let printerSettingsSnapshot = null;
 let savingSettings = false;
 function updateSettingsSave() {
@@ -4892,29 +5283,18 @@ el('settingsButton').onclick = async () => {
   resetPrinterEditor();
   el('settingsStatus').textContent = '';
   el('settingsSaveStatus').textContent = '';
+  el('importSettings').disabled = true;
+  el('runWizard').disabled = true;
+  el('settingsCamera').hidden = el('monitor').hidden;
   el('findPrinters').disabled = true;
   el('addPrinter').disabled = true;
-  el('displayPlacement').disabled = true;
-  el('displayPlacement').value = placementState.saved;
-  placementHint(el('displayPlacement'), el('displayPlacementHint'));
+  for (const option of displayPlacements) option.disabled = true;
+  for (const option of displayPlacements) option.checked = option.value === placementState.saved;
+  updateDisplayPlacement();
   el('discoveredPrinters').replaceChildren();
-  el('displayMonitorLayout').value = display.monitorLayout;
-  el('displayMonitorLayout').onchange();
-  el('displayTheme').value = display.theme;
-  el('displayDensity').value = display.density;
-  el('displayCardSize').value = display.cardSize;
-  el('displayRows').value = display.rows;
-  el('displayPreviews').checked = display.previews;
-  el('displayTallJobCard').checked = display.tallJobCard;
-  el('displayMonitorChart').checked = display.monitorChart;
-  el('displayChartLayout').value = display.chartLayout;
-  el('displayChartRange').value = String(display.chartRange);
-  for (const choice of chartChoices) choice.checked = display.chartLines.includes(choice.dataset.chartChoice);
-  el('displayPrinterDetails').checked = display.printerDetails;
-  el('displayFleetCameras').value = fleetCameras ? fleetCameraScope : 'off';
-  el('displayFleetDetails').checked = display.fleetDetails;
-  el('displayFleetWaitForRemoval').checked = display.fleetWaitForRemoval;
-  el('displayHistoryTotals').checked = display.historyTotals;
+  fillDisplay(display,fleetCameras ? fleetCameraScope : 'off');
+  importedAlerts = null;
+  el('keepDays').disabled = true;
   mediaSnapshot = null;
   el('archivePreviews').disabled = el('captureFinish').disabled = true;
   el('archivePreviews').checked = el('captureFinish').checked = false;
@@ -4924,19 +5304,23 @@ el('settingsButton').onclick = async () => {
     const data = await getJson('/settings');
     if (!settingsDialog.open || revision !== settingsRevision) return;
     readPlacement(data);
-    el('displayPlacement').value = placementState.saved;
+    for (const option of displayPlacements) option.checked = option.value === placementState.saved;
     if (data.notifications) {
-      mediaSnapshot = {archive:data.notifications.archive !== false,capture:!!data.notifications.capture};
+      mediaSnapshot = {archive:data.notifications.archive !== false,capture:!!data.notifications.capture,keepDays:data.keepDays || 0};
+      el('keepDays').value = String(mediaSnapshot.keepDays);
+      el('keepDays').disabled = false;
       el('archivePreviews').checked = mediaSnapshot.archive;
       el('captureFinish').checked = mediaSnapshot.capture;
       el('archivePreviews').disabled = el('captureFinish').disabled = false;
     }
-    el('displayPlacement').disabled = !data.savedPlacement;
-    placementHint(el('displayPlacement'), el('displayPlacementHint'));
+    for (const option of displayPlacements) option.disabled = !data.savedPlacement;
+    updateDisplayPlacement();
     printerSettingsSnapshot = formatPrinters(data.printers);
     if (el('bulk').open) el('printersText').value = printerSettingsSnapshot;
     setRows(data.printers.length ? data.printers : [{}]);
     if (el('bulk').open) for (const field of el('printerFields').querySelectorAll('input')) field.disabled = true;
+    el('importSettings').disabled = false;
+    el('runWizard').disabled = !data.savedPlacement;
     el('findPrinters').disabled = false;
     el('addPrinter').disabled = false;
     updateSettingsSave();
@@ -4945,6 +5329,15 @@ el('settingsButton').onclick = async () => {
       el('settingsStatus').textContent = error.message || t("Could not read the settings.");
   }
 };
+el('settingsAlerts').onclick = () => el('notificationsButton').click();
+el('settingsCamera').onclick = () => cameraSettings.showModal();
+el('runWizard').onclick = () => {
+  if (printerSettingsSnapshot === null || savingSettings) return;
+  try {
+    const printers = el('bulk').open ? parsePrinters(el('printersText').value) : fieldPrinters();
+    openSetup({printers:printers.filter(p => Object.values(p).some(Boolean))},true);
+  } catch (error) {el('settingsStatus').textContent = error.message;}
+};
 el('settingsCancel').onclick = () => settingsDialog.close();
 settingsDialog.addEventListener('close', () => {
   if (!settingsDialog.open) resetPrinterEditor();
@@ -4952,8 +5345,11 @@ settingsDialog.addEventListener('close', () => {
 settingsDialog.addEventListener('cancel', event => {
   if (savingSettings) event.preventDefault();
 });
-el('settingsForm').onsubmit = async event => {
+el('settingsForm').onsubmit = event => {
   event.preventDefault();
+  saveSettings();
+};
+async function saveSettings(wizardHost = '') {
   if (el('settingsSave').disabled) return;
   const status = el('settingsSaveStatus');
   savingSettings = true;
@@ -4963,18 +5359,28 @@ el('settingsForm').onsubmit = async event => {
   status.textContent = t("Saving…");
   try {
     const chartLines = chartChoices.filter(choice => choice.checked).map(choice => choice.dataset.chartChoice);
-    if (!chartLines.length) {
+    const monitorChart = el('displayMonitorChart').checked;
+    if (monitorChart && !chartLines.length) {
       showSettingsSection('settingsMonitor');
       throw Error(t("Select at least one temperature line."));
+    }
+    const keepDays = Number(el('keepDays').value);
+    const changeRetention = mediaSnapshot && keepDays !== mediaSnapshot.keepDays;
+    if (changeRetention && keepDays && (!mediaSnapshot.keepDays || keepDays < mediaSnapshot.keepDays)
+        && !confirm(t("Delete older jobs and images for all connected printers?") + '\n' + el('keepDays').selectedOptions[0].textContent)) {
+      if (wizardHost) setupDialog.close();
+      status.textContent = '';
+      showSettingsSection('settingsHistory');
+      return;
     }
     let printers, data;
     if (printerSettingsSnapshot !== null) {
       const payload = {};
       try {
-        printers = el('bulk').open ? parsePrinters(el('printersText').value)
+        printers = !wizardHost && el('bulk').open ? parsePrinters(el('printersText').value)
           : fieldPrinters().filter(printer => Object.values(printer).some(Boolean));
         if (formatPrinters(printers) !== printerSettingsSnapshot) payload.printers = printers;
-        const placement = el('displayPlacement');
+        const placement = selectedPlacement();
         if (!placement.disabled && placement.value !== placementState.saved) payload.placement = placement.value;
         if (Object.keys(payload).length) data = await postLocal('settings', endpoint('/settings'), payload);
         if (data) readPlacement(data);
@@ -4985,19 +5391,15 @@ el('settingsForm').onsubmit = async event => {
       }
     }
     const next = {
-      monitorLayout:el('displayMonitorLayout').value,
-      theme:el('displayTheme').value, density:el('displayDensity').value,
-      cardSize:el('displayCardSize').value, rows:Number(el('displayRows').value),
+      monitorLayout:el('settingsForm').elements.namedItem('displayMonitorLayout').value,
+      theme:el('displayTheme').value,
+      cardSize:el('settingsForm').elements.namedItem('displayCardSize').value,
       previews:el('displayPreviews').checked,
-      tallJobCard:el('displayTallJobCard').checked,
-      monitorChart:el('displayMonitorChart').checked,
+      monitorChart,
       chartLayout:el('displayChartLayout').value,
-      chartRange:Number(el('displayChartRange').value),
-      chartLines,
-      printerDetails:el('displayPrinterDetails').checked,
-      fleetDetails:el('displayFleetDetails').checked,
-      fleetWaitForRemoval:el('displayFleetWaitForRemoval').checked,
-      historyTotals:el('displayHistoryTotals').checked
+      chartRange:draftRange,
+      chartLines:chartLines.length ? chartLines : display.chartLines,
+      fleetWaitForRemoval:el('displayFleetWaitForRemoval').checked
     };
     if (JSON.stringify(next) !== JSON.stringify(display)) {
       localStorage.setItem(displayKey, JSON.stringify(next));
@@ -5011,12 +5413,26 @@ el('settingsForm').onsubmit = async event => {
       if (view === 'history') renderHistory();
     }
     const media = {archive:el('archivePreviews').checked,capture:el('captureFinish').checked};
-    if (mediaSnapshot && (media.archive !== mediaSnapshot.archive || media.capture !== mediaSnapshot.capture)) {
-      await postLocal('notifications',endpoint('/notifications'),media);
-      mediaSnapshot = media;
+    const changes = {...importedAlerts};
+    if (mediaSnapshot && (media.archive !== mediaSnapshot.archive || media.capture !== mediaSnapshot.capture))
+      Object.assign(changes,media);
+    if (changeRetention) changes.keepDays = keepDays;
+    if (Object.keys(changes).length) {
+      await postLocal('notifications',endpoint('/notifications'),changes);
+      mediaSnapshot = {...media,keepDays};
     }
-    setFleetCameraMode(el('displayFleetCameras').value);
+    setFleetCameraMode(el('settingsForm').elements.namedItem('displayFleetCameras').value);
     settingsDialog.close();
+    if (wizardHost) {
+      showSetupLanding(true);
+      const pending = placementState.active !== placementState.saved;
+      setupMonitor = setupTab ? new URL('/' + encodeURIComponent(wizardHost) + '/', location.href) : printerPage(wizardHost);
+      setupMonitor.hash = '#monitor';
+      el('setupCompletePrinter').textContent = [setupFields.firstElementChild.dataset.model,wizardHost].filter(Boolean).join(' · ');
+      el('setupCompleteHint').textContent = pending ? t("Saved. Restart OrcaSlicer to apply the change.") : t("Tab placement") + ' · ' + setupPlacement().parentElement.querySelector('strong').textContent;
+      setupStep('complete');
+      return;
+    }
     if (!data) return;
     if (setupTab) {
       if (data.setupHost && !new URL(location.href).searchParams.has('wizard')) {
@@ -5033,6 +5449,7 @@ el('settingsForm').onsubmit = async event => {
     } else await updateStatus();
   } catch (error) {
     status.textContent = error.message || t("Could not save the settings.");
+    if (wizardHost) setupDialog.close();
   } finally {
     savingSettings = false;
     el('settingsCancel').disabled = false;
@@ -6494,6 +6911,20 @@ class HistoryMedia:
                 if total > HISTORY_IMAGE_BUDGET:
                     item.unlink()
 
+    def discard_run(self, run):
+        if not isinstance(run, str) or not re.fullmatch(r"[a-f0-9]{32}", run):
+            return
+        with self.lock:
+            if self.root.is_symlink():
+                return
+            for kind in ("model", "camera"):
+                path = self.root / (run + "-" + kind)
+                try:
+                    if not path.is_symlink():
+                        path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
     def read(self, key):
         if not self.valid_key.fullmatch(key):
             return None
@@ -6573,6 +7004,33 @@ class PrintHistory:
             self.jobs = []
             self.writable = False
             self.error = "The saved print history is damaged. New entries are available for this session."
+
+    def expire(self, now, days, media):
+        if not self.writable or not days or days not in HISTORY_DAYS:
+            return
+        cutoff = now - days * 86400
+        expired = []
+        retained = []
+        for job in self.jobs:
+            last = max((value for key in ("started", "seen", "ended")
+                        if type(value := job.get(key)) is int), default=0)
+            if job["result"] != "active" and 0 < last < cutoff:
+                expired.append(job.get("run"))
+            else:
+                retained.append(job)
+        if not expired:
+            return
+        previous = self.jobs
+        self.jobs = retained
+        self.dirty = True
+        self.save(now)
+        if self.dirty:
+            self.jobs = previous
+            return
+        current = {job.get("run") for job in retained}
+        for run in expired:
+            if run and run not in current:
+                media.discard_run(run)
 
     def save(self, now):
         if not self.dirty or not self.writable:
@@ -6986,6 +7444,9 @@ class PrinterMonitor:
         status["errorDescription"] = error_description(status.get("info", {}).get("model"),
                                                        status.get("sensors", {}).get("errorCode"))
         self.history.observe(status, now)
+        if getattr(self, "keep_days", 0) and now >= getattr(self, "next_expiry", 0):
+            self.history.expire(now, self.keep_days, self.history_media)
+            self.next_expiry = now + 3600
         with self.state_lock:
             self.error = ""
             status["observedAt"] = now
@@ -7169,6 +7630,8 @@ class LoopbackServer(LoopbackHTTPServer):
             saved = json.loads((storage / "notifications.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             saved = {}
+        days = saved.get("keepDays") if isinstance(saved, dict) else None
+        self.keep_days = days if type(days) is int and days in HISTORY_DAYS else 0
         self.notifications = {k: saved[k] if isinstance(saved, dict) and type(saved.get(k)) is bool else v
                               for k, v in NOTIFICATIONS.items()}
 
@@ -7206,7 +7669,7 @@ class LoopbackServer(LoopbackHTTPServer):
     def settings_payload(self):
         printers = self.printers()
         return {"printers": printers, "endpoint": printers[0]["host"] if printers else "",
-                "notifications": self.notifications, "placement": self.placement,
+                "notifications": self.notifications, "keepDays": self.keep_days, "placement": self.placement,
                 "savedPlacement": normalize_placement(self.get_config().get("placement"), self.placement),
                 "setupHost": self.setup_profile() if not printers and self.setup_profile else ""}
 
@@ -7466,6 +7929,10 @@ class LoopbackServer(LoopbackHTTPServer):
         try:
             with self.printer_io(entry["host"]):
                 monitor.adapter.configure(entry["code"], entry["serial"])
+                if getattr(monitor, "keep_days", 0) != self.keep_days:
+                    monitor.next_expiry = 0
+                    monitor.keep_days = self.keep_days
+                    monitor.history_media = self.media
                 monitor.sample(int(time.time()))
                 self.confirm_print_source(monitor)
             if self.notify is not None and not self.stopping.is_set():
@@ -7703,15 +8170,25 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 if not 0 < length <= 512:
                     raise ValueError
                 prefs = json.loads(self.rfile.read(length))
-                if not isinstance(prefs, dict) or not prefs or not prefs.keys() <= NOTIFICATIONS.keys() or any(type(v) is not bool for v in prefs.values()):
+                if not isinstance(prefs, dict) or not prefs:
+                    raise ValueError
+                change_days = "keepDays" in prefs
+                days = prefs.pop("keepDays", 0)
+                if type(days) is not int or days not in HISTORY_DAYS:
+                    raise ValueError
+                if not prefs.keys() <= NOTIFICATIONS.keys() or any(type(v) is not bool for v in prefs.values()):
                     raise ValueError
                 with self.server.state_lock:
                     prefs = {**self.server.notifications, **prefs}
                     path = self.server.storage / "notifications.json"
                     temp = path.with_suffix(".tmp")
-                    temp.write_text(json.dumps(prefs), encoding="utf-8")
+                    if not change_days:
+                        days = self.server.keep_days
+                    stored = dict(prefs, keepDays=days) if days else prefs
+                    temp.write_text(json.dumps(stored), encoding="utf-8")
                     os.replace(temp, path)
                     self.server.notifications = prefs
+                    self.server.keep_days = days
             except (ValueError, TypeError):
                 self.reply_json({"error": "Invalid notification settings."}, 400)
             except OSError:
@@ -9131,14 +9608,25 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
         language = self.interface_language()
         try:
             preset = orca.host.preset_bundle().current_printer_preset()
-            if self._server is not None and not self._server.printers() and (
-                    self.active_placement == "flashforge" or not is_flashforge_profile(preset)):
+            configured = bool(self._server and self._server.printers())
+            flashforge_profile = is_flashforge_profile(preset)
+            device_mode = self.active_placement == "device"
+            needs_setup = self._server is not None and (
+                not configured and (not device_mode or not flashforge_profile)
+                or device_mode and (
+                    not flashforge_profile
+                    or configured and self.device_monitor_url(preset.config_value("print_host") or "") is None
+                )
+            )
+            if needs_setup:
+                message = "Tab placement" if configured else "Set up your first printer"
                 if self._setup_window is None or not self._setup_window.is_open():
                     url = monitor_url(SETUP_PAGE) + "?wizard=1"
                     html = f'<script>location.replace({json.dumps(url)})</script>'
                     self._setup_window = orca.host.ui.create_window(
-                        html, translate(language, "Set up your first printer"), width=560, height=640)
-                message = "Set up your first printer"
+                        html, translate(language, message), width=560, height=640)
+            elif configured and self.active_placement == "flashforge" and not flashforge_profile:
+                message = "Open the FlashForge tab to see the monitor."
             else:
                 message = self.switch_view()
         except (OSError, RuntimeError, ValueError) as error:
@@ -9189,6 +9677,15 @@ FULL_TRANSLATION_LOCALES = (
 )
 
 CORE_MESSAGES = {
+    "Setup wizard": (
+        "Assistent de configuració", "Průvodce nastavením", "Einrichtungsassistent", "Asistente de configuración", "Konfigurazio morroia", "Assistant de configuration", "Beállítási varázsló", "Configurazione guidata", "セットアップウィザード", "설정 마법사", "Sąrankos vediklis", "Installatiewizard", "Kreator konfiguracji", "Assistente de configuração", "Expert de configurare", "Мастер настройки", "Installationsguide", "ตัวช่วยตั้งค่า", "Kurulum sihirbazı", "Майстер налаштування", "Trình hướng dẫn thiết lập", "设置向导", "設定精靈",
+    ),
+    "Import preferences": (
+        "Importa les preferències", "Importovat nastavení", "Einstellungen importieren", "Importar preferencias", "Inportatu hobespenak", "Importer les préférences", "Beállítások importálása", "Importa preferenze", "設定をインポート", "설정 가져오기", "Importuoti nuostatas", "Voorkeuren importeren", "Importuj ustawienia", "Importar preferências", "Importă preferințele", "Импорт настроек", "Importera inställningar", "นำเข้าการตั้งค่า", "Tercihleri içe aktar", "Імпорт налаштувань", "Nhập tùy chọn", "导入设置", "匯入設定",
+    ),
+    "Reset appearance": (
+        "Restableix l’aspecte", "Obnovit vzhled", "Darstellung zurücksetzen", "Restablecer apariencia", "Berrezarri itxura", "Réinitialiser l’apparence", "Megjelenés visszaállítása", "Ripristina aspetto", "外観をリセット", "모양 초기화", "Atkurti išvaizdą", "Weergave herstellen", "Przywróć wygląd", "Redefinir aparência", "Resetează aspectul", "Сбросить внешний вид", "Återställ utseende", "รีเซ็ตรูปลักษณ์", "Görünümü sıfırla", "Скинути вигляд", "Đặt lại giao diện", "重置外观", "重設外觀",
+    ),
     "After printing": (
         "Després d’imprimir", "Po tisku", "Nach dem Druck", "Después de imprimir", "Inprimatu ondoren", "Après l’impression", "Nyomtatás után", "Dopo la stampa", "印刷後", "인쇄 후", "Po spausdinimo", "Na het afdrukken",
         "Po wydruku", "Após a impressão", "După imprimare", "После печати", "Efter utskrift", "หลังพิมพ์", "Baskıdan sonra", "Після друку", "Sau khi in", "打印后", "列印後",
@@ -12540,6 +13037,69 @@ CORE_MESSAGES = {
 
 # Other locales use the English key for these less common messages.
 EXTENDED_MESSAGES = {
+    "Keep print history": (
+        "Druckverlauf speichern", "Conservar historial", "Conserver l’historique", "Conserva cronologia", "印刷履歴を保持", "인쇄 기록 보존", "Przechowuj historię", "Manter histórico", "Хранить историю печати", "Зберігати історію друку", "保留打印历史", "保留列印歷史",
+    ),
+    "Delete older jobs and images for all connected printers?": (
+        "Ältere Aufträge und Bilder aller verbundenen Drucker löschen?", "¿Eliminar trabajos e imágenes antiguos de todas las impresoras conectadas?", "Supprimer les anciens travaux et images de toutes les imprimantes connectées ?", "Eliminare i vecchi lavori e immagini di tutte le stampanti connesse?", "接続中の全プリンターの古いジョブと画像を削除しますか？", "연결된 모든 프린터의 이전 작업과 이미지를 삭제할까요?", "Usunąć starsze zadania i obrazy wszystkich podłączonych drukarek?", "Excluir trabalhos e imagens antigos de todas as impressoras conectadas?", "Удалять более старые задания и снимки из истории всех подключённых принтеров?", "Видаляти старіші завдання і зображення всіх підключених принтерів?", "删除所有已连接打印机的旧任务和图像？", "刪除所有已連線印表機的舊工作和圖片？",
+    ),
+    "90 days": (
+        "90 Tage", "90 días", "90 jours", "90 giorni", "90 日", "90일", "90 dni", "90 dias", "90 дней", "90 днів", "90 天", "90 天",
+    ),
+    "Save all settings": (
+        "Alle Einstellungen speichern", "Guardar todos los ajustes", "Enregistrer tous les réglages", "Salva tutte le impostazioni", "すべての設定を保存", "모든 설정 저장", "Zapisz wszystkie ustawienia", "Salvar todas as configurações", "Сохранить все настройки", "Зберегти всі налаштування", "保存所有设置", "儲存所有設定",
+    ),
+    "This address is already in the list.": (
+        "Diese Adresse ist bereits in der Liste.", "Esta dirección ya está en la lista.", "Cette adresse figure déjà dans la liste.", "Indirizzo già presente in elenco.", "このアドレスはすでに登録されています。", "이미 등록된 주소입니다.", "Ten adres jest już na liście.", "Este endereço já está na lista.", "Этот адрес уже есть в списке. Выберите принтер в списке выше.", "Ця адреса вже є у списку.", "此地址已在列表中。", "此位址已在清單中。",
+    ),
+    "The printer list changed. Reopen settings.": (
+        "Druckerliste geändert. Einstellungen erneut öffnen.", "Cambió la lista de impresoras. Vuelva a abrir los ajustes.", "La liste a changé. Rouvrez les paramètres.", "Elenco stampanti modificato. Riapri le impostazioni.", "プリンター一覧が変更されました。設定を開き直してください。", "프린터 목록이 변경되었습니다. 설정을 다시 여세요.", "Lista drukarek uległa zmianie. Otwórz ponownie ustawienia.", "A lista de impressoras mudou. Reabra as configurações.", "Список принтеров изменился. Откройте настройки заново.", "Список принтерів змінився. Відкрийте налаштування знову.", "打印机列表已更改，请重新打开设置。", "印表機清單已變更，請重新開啟設定。",
+    ),
+    "Chart settings": (
+        "Diagrammeinstellungen", "Ajustes del gráfico", "Réglages du graphique", "Impostazioni del grafico",
+        "グラフの設定", "차트 설정", "Ustawienia wykresu", "Configurações do gráfico",
+        "Настройки графика", "Налаштування графіка", "图表设置", "圖表設定",
+    ),
+    "Show in the Printer tab": (
+        "Im Drucker-Tab anzeigen", "Mostrar en la pestaña Impresora", "Afficher dans l’onglet Imprimante",
+        "Mostra nella scheda Stampante", "プリンタータブに表示", "프린터 탭에 표시", "Pokaż na karcie Drukarka",
+        "Mostrar na aba Impressora", "Показывать во вкладке «Принтер»", "Показувати у вкладці «Принтер»",
+        "在打印机标签页显示", "在印表機分頁顯示",
+    ),
+    "Separate FlashForge tab": (
+        "Separater FlashForge-Tab", "Pestaña FlashForge independiente", "Onglet FlashForge séparé",
+        "Scheda FlashForge separata", "独立した FlashForge タブ", "별도 FlashForge 탭", "Osobna karta FlashForge",
+        "Aba FlashForge separada", "Отдельная вкладка FlashForge", "Окрема вкладка FlashForge", "独立的 FlashForge 标签页", "獨立的 FlashForge 分頁",
+    ),
+    "Find the IP address in the printer’s network settings.": (
+        "Die IP-Adresse steht in den Netzwerkeinstellungen des Druckers.", "Busca la dirección IP en los ajustes de red de la impresora.",
+        "Recherchez l’adresse IP dans les paramètres réseau de l’imprimante.", "Cerca l’indirizzo IP nelle impostazioni di rete della stampante.",
+        "プリンターのネットワーク設定で IP アドレスを確認してください。", "프린터의 네트워크 설정에서 IP 주소를 확인하세요.",
+        "Adres IP znajdziesz w ustawieniach sieci drukarki.", "Encontre o endereço IP nas configurações de rede da impressora.",
+        "IP-адрес указан в настройках сети принтера.", "IP-адресу вказано в налаштуваннях мережі принтера.",
+        "在打印机的网络设置中查看 IP 地址。", "在印表機的網路設定中查看 IP 位址。",
+    ),
+    "Enter CheckCode": (
+        "CheckCode eingeben", "Introducir CheckCode", "Saisir le CheckCode", "Inserisci il CheckCode", "CheckCode を入力", "CheckCode 입력",
+        "Wpisz CheckCode", "Inserir CheckCode", "Ввести CheckCode", "Ввести CheckCode", "输入 CheckCode", "輸入 CheckCode",
+    ),
+    "Check camera": (
+        "Kamera prüfen", "Comprobar cámara", "Vérifier la caméra", "Controlla la fotocamera", "カメラを確認", "카메라 확인",
+        "Sprawdź kamerę", "Verificar câmera", "Проверить камеру", "Перевірити камеру", "检查摄像头", "檢查攝影機",
+    ),
+    "Keep the original Printer page.": (
+        "Die ursprüngliche Druckerseite bleibt erhalten.", "Conserva la página original de la impresora.",
+        "Conserve la page d’origine de l’imprimante.", "Mantiene la pagina originale della stampante.",
+        "既存のプリンターページを保持します。", "기존 프린터 페이지를 유지합니다.",
+        "Zachowuje oryginalną stronę drukarki.", "Mantém a página original da impressora.",
+        "Штатная страница принтера сохраняется.", "Зберігає штатну сторінку принтера.",
+        "保留原有的打印机页面。", "保留原有的印表機頁面。",
+    ),
+    "Camera frame received.": (
+        "Kamerabild empfangen.", "Imagen de la cámara recibida.", "Image de la caméra reçue.", "Immagine della fotocamera ricevuta.",
+        "カメラのフレームを受信しました。", "카메라 프레임을 받았습니다.", "Odebrano klatkę z kamery.", "Quadro da câmera recebido.",
+        "Получен кадр с камеры.", "Отримано кадр із камери.", "已收到摄像头画面。", "已收到攝影機畫面。",
+    ),
     "Period": (
         "Zeitraum", "Período", "Période", "Periodo", "期間", "기간", "Okres", "Período", "Период", "Період", "时段", "時段",
     ),

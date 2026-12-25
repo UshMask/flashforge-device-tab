@@ -5,9 +5,10 @@ is left, check nozzle and bed temperatures, or open the printer camera.
 Switch between your local printers and review completed jobs after a restart.
 Printers with a working authenticated control API also offer pause, resume and cancel.
 
-**Version 1.16.0** shows where OrcaSlicer will send a plate when you watch a
-different printer. It also brings back your original Device page on request
-and lets you check what happened during a print, even after a connection loss.
+**Version 1.17.0** adds a reusable setup wizard in **Settings → Connection**.
+Expand a temperature trend for a time scale and precise readings. Import your
+preferences or reset the display without re-entering printer credentials.
+
 Choose Classic or Modern for all three views in **Settings → Appearance → Interface layout**.
 Classic remains the default. The former Camera focus choice carries over.
 
@@ -55,7 +56,7 @@ unavailable, the panel stays open and commands are disabled until fresh readings
 - **Camera** — the printer's MJPEG stream, if the printer exposes one.
 - **Chamber light** — switch it from the Camera panel on authenticated Creator 5,
   Creator 5 Pro, and Adventurer 5M Pro printers that report its state.
-- **Printer files** — the on-printer file list with previews, one to six rows per page.
+- **Printer files** — the on-printer file list with optional previews. The grid fits one to six rows to the window and card size.
   Select a file and choose **Print** to start it while the printer is idle.
   On an authenticated Adventurer 5M, **Upload file** saves prepared G-code or
   a sliced single-plate 3MF without starting a print. Newly detected files
@@ -83,10 +84,14 @@ unavailable, the panel stays open and commands are disabled until fresh readings
   reminder requires an observed transition from layer 1 to 2 on the same job.
   On compatible hosts, select **Monitor** in a reminder to open the corresponding
   printer in a window without changing the active sending profile.
-- **Settings** — **Appearance** offers interface layout, theme and density. Open
+- **Settings** — **Appearance** offers interface layout and theme. Open
   **Monitor**, **All printers**, **Printer Files** or **Print History** directly
   for settings specific to that area. **Connection** holds printer addresses
-  and credentials.
+  and credentials. Use **Connection → Setup wizard** to check an existing
+  printer or select **Add printer**. Check the address and credentials,
+  choose tab placement and select **Save all settings**. This also applies
+  pending edits in Settings. Cancel returns to the editor. The camera check
+  uses the selected printer. A tab change takes effect after a restart.
 
 ## Choosing an interface layout
 
@@ -110,10 +115,9 @@ When available during a job, the plugin saves the printer's estimate in grams
 for the entire file. This estimate can exceed actual use for a cancelled job.
 Older records without an estimate show a dash.
 
-Both layouts support **Light**, **Dark**, the system setting and **Match
-OrcaSlicer**. The latter uses the theme reported by the embedded browser
-and follows the system when that information is unavailable. Existing theme
-preferences are preserved.
+Both layouts share a dark palette. Choose **Light**, **Dark** or **Match
+OrcaSlicer**. The last option follows the system when the host does not
+report its theme. The former system-only preference now follows OrcaSlicer.
 
 ## Reading the history
 
@@ -122,6 +126,12 @@ per address and the most recent 32 events per job. A short idle reading or a
 pause across a disconnect can belong to the same job when the printer, file,
 timer and layer readings agree. Uncertain endings stay unknown. Previously
 recorded jobs stay separate.
+
+By default, history has no age limit. Under **Settings → Print History**,
+choose 30, 90 or 365 days to remove older finished entries and their locally
+archived images. A shorter retention period requires confirmation. Cleanup
+runs on successful printer polling, so offline printers retain data until they
+reconnect. The 500-entry limit still applies. Fold **Totals** to hide the summary.
 
 - Filter by printer, file, result or start date. Choose the last 7, 30 or 365 days
   or a custom local date range. **Export CSV** saves the filtered rows with UTC
@@ -184,7 +194,10 @@ Check the printer catalog for the uploaded file and the job card for a print sta
 
 **Appearance → Export preferences** saves layout, camera display preferences,
 tab placement and notification choices as JSON. It excludes connection details,
-camera URLs and history. It is a reference file for reconfiguration.
+camera URLs and history. **Import preferences** loads the JSON into the
+settings form. Save to apply, or cancel to discard. Import never changes
+retention. **Reset appearance** restores display defaults while keeping
+printers, camera connections, history and part-removal rules.
 
 The monitor's connection report shows available readings, controls, light and
 camera information. A reported camera URL alone cannot confirm video playback.
@@ -209,12 +222,20 @@ selection can be needed for languages such as Euskara or Traditional Chinese.
 
 FlashForge uses the built-in **Printer** tab for FlashForge profiles by default.
 Choose the separate **FlashForge** tab in **Settings → Monitor → Tab placement**,
-save, then restart OrcaSlicer. Monitor settings also include the taller Print job
-card, which is enabled by default.
+save, then restart OrcaSlicer. Turn on **Temperatures** to choose scales and
+visible lines. Set the time range directly on the expanded chart. The
+plugin remembers the range when you turn the chart off.
 
-On the first visit, the setup wizard asks where to show FlashForge and helps you
-connect your first printer. If no FlashForge profile is selected, open the
-**FlashForge Device Tab** action from Speed Dial to start setup.
+On the first visit, find the printer or enter its IPv4 address and check the
+connection. The form shows where to find the CheckCode and serial number when
+you open those fields. Choose the **Printer** tab or the separate **FlashForge**
+tab after the connection check. If the monitor is ready to open, the final
+screen offers **Check camera**. If the tab choice needs a restart, open
+**Camera** after restarting.
+
+Open **FlashForge Device Tab** from Speed Dial when you have no matching
+FlashForge profile selected. With a printer already configured, the setup
+window lets you change the tab placement.
 
 Open **Settings** and enter the printer address, optional display name, CheckCode
 and serial number. **Find printers** can fill the model, address, and reported
@@ -238,6 +259,11 @@ back to the address. Use the CheckCode from the printer's network settings.
   available progress and time fields, file names and thumbnails. It also uses
   the existing pause, resume and cancel controls. Creator support has been
   tested with a simulated printer.
+
+In the monitor's **Camera** dialog, enable **Only during an active print**
+to start the configured stream during a job and stop it when the printer
+returns to idle. The preference is per printer. Camera playback in **All
+printers** has a separate setting.
 
 On **Creator 5 and Creator 5 Pro**, open **Camera → Connect** to view the built-in camera.
 **Save snapshot** downloads the displayed JPEG while video continues. Closing

@@ -1,5 +1,13 @@
 ﻿# Changelog
 
+## 1.17.0
+
+- Set up a new printer or revisit an existing one in Settings → Connection → Setup wizard. Check the IP address, enter a CheckCode and serial number when needed, choose a tab and test the camera.
+- Expand nozzle and bed trends to inspect temperatures and times. Adjust the time range on the chart.
+- Modern now uses the Classic dark palette. File rows adapt to the window and card size. History totals can be collapsed.
+- Import exported preferences or reset the display without changing printer credentials.
+- Optionally start the monitor camera during printing. History can expire after 30, 90 or 365 days. Automatic age-based cleanup is off by default. The 500-job limit per address still applies.
+
 ## 1.16.0
 
 - Keep a continuous print together across a brief idle reading or a long

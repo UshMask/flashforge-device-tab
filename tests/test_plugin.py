@@ -370,6 +370,27 @@ class HistoryTests(unittest.TestCase):
             history.observe(self.status("PRINTING", "A", 400, 6), 1200)
             self.assertEqual([job["result"] for job in history.jobs], ["active", "unknown"])
 
+    def test_optional_history_retention_removes_only_expired_finished_jobs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            media = plugin.HistoryMedia(root)
+            media.root.mkdir()
+            image = media.root / ("a" * 32 + "-model")
+            image.write_bytes(b"fixture")
+            history = plugin.PrintHistory(root / "history.json")
+            now = 100 * 86400
+            history.jobs = [
+                {"result": "active", "started": 1, "seen": 123},
+                {"result": "complete", "started": 1, "ended": now - 30 * 86400},
+                {"result": "error", "started": 1, "ended": 50, "run": "a" * 32}]
+            history.expire(now, 0, media)
+            self.assertEqual(len(history.jobs), 3)
+            self.assertTrue(image.exists())
+            history.expire(now, 30, media)
+            self.assertEqual([j["result"] for j in plugin.PrintHistory(history.path).jobs],
+                             ["active", "complete"])
+            self.assertFalse(image.exists())
+
     def test_corrupt_history_is_kept(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "history.json"
@@ -904,6 +925,12 @@ class ServerTests(unittest.TestCase):
         code, _, _ = request(plugin.WEB_PORT, url, method="POST", headers=headers, body='{"offline":0}')
         self.assertEqual(code, 400)
         self.assertEqual(json.loads((Path(self.folder.name) / "notifications.json").read_text()), prefs)
+        for days, expected in [(True, 400), (-1, 400), (90, 200)]:
+            code, _, _ = request(plugin.WEB_PORT, url, method="POST", headers=headers,
+                                 body=json.dumps({"keepDays": days}))
+            self.assertEqual(code, expected)
+        request(plugin.WEB_PORT, url, method="POST", headers=headers, body='{"offline":false}')
+        self.assertEqual(json.loads(request(plugin.WEB_PORT, self.url("settings"))[1])["keepDays"], 90)
 
 
     def test_settings_post_requires_action_header(self):
@@ -2128,6 +2155,21 @@ class SwitchViewTests(unittest.TestCase):
     def tearDown(self):
         plugin.PORT, plugin.API_PORT, plugin.WEB_PORT = self.saved
         self.folder.cleanup()
+
+    def test_speed_dial_offers_placement_when_the_active_profile_has_another_address(self):
+        windows = []
+
+        def create_window(html, title, **_):
+            windows.append((html, title))
+            return SimpleNamespace(is_open=lambda: True)
+
+        orca.host.ui = SimpleNamespace(create_window=create_window)
+        self.service._server.language_for = lambda: "en"
+        self.preset.values["print_host"] = "192.168.1.9"
+        self.assertEqual(self.service.execute(), ("ok", "Tab placement"))
+        self.assertIn("/setup/?wizard=1", windows[0][0])
+        self.assertEqual(windows[0][1], "Tab placement")
+        self.assertEqual(self.transaction.values, {})
 
     def test_restore_inside_device_and_return_from_speed_dial(self):
         custom = "http://127.0.0.1:6080/ui"
