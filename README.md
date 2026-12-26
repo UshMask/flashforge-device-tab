@@ -24,7 +24,7 @@ Monitor your FlashForge printers from OrcaSlicer’s **Printer** tab. Follow a j
 | AD5X | Material station monitoring and supported motion and calibration controls. |
 | Adventurer 3 / 4 families | Experimental motion controls on recognized models. |
 
-Features vary by firmware. [Check model-specific controls and limitations](docs/compatibility.md).
+Features vary by firmware. Select the bed temperature in **Monitor** to adjust it on supported idle printers. [Bed heating is experimental and tested with simulators only](docs/compatibility.md#bed-temperature).
 
 ## During a print
 

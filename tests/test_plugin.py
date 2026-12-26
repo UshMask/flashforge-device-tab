@@ -1020,7 +1020,8 @@ class ServerTests(unittest.TestCase):
                                       body=json.dumps({"action": "manual/x+1"}))
         self.assertEqual(status, 409)
         self.assertEqual(json.loads(body), {"code": "travel_limit",
-                                            "error": "X move exceeds the axis travel limits (-110 to 110 mm)."})
+                                            "error": "X move exceeds the axis travel limits (-110 to 110 mm).",
+                                            "outcome": "blocked"})
 
     def test_telemetry_has_stats(self):
         status, body, _ = request(plugin.WEB_PORT, self.url("telemetry"))
@@ -1735,6 +1736,8 @@ class CreatorHTTPTests(unittest.TestCase):
                     if cmd == "lightControl_cmd":
                         if not fixture.ignore_light:
                             fixture.detail["lightStatus"] = args["status"]
+                    elif cmd == "temperatureCtl_cmd":
+                        fixture.detail["platTargetTemp"] = 0 if args["platform"] == -100 else args["platform"]
                     elif cmd == "msConfig_cmd":
                         info = fixture.detail["matlStationInfo"]["slotInfos"][args["slot"] - 1]
                         info.update(materialName=args["mt"], materialColor="#" + args["rgb"].lstrip("#"))
@@ -1799,6 +1802,36 @@ class CreatorHTTPTests(unittest.TestCase):
             {"slotId": 1, "hasFilament": True, "materialName": "PLA", "materialColor": "#112233"},
             {"slotId": 2, "hasFilament": True, "materialName": "PETG", "materialColor": "#445566"},
         ]}
+
+    def test_bed_rechecks_status_before_control_and_confirms_each_http_family(self):
+        # Initial monitor sample, action status, then the pre-command heater snapshot.
+        self.pending_states = ["ready", "ready", "printing"]
+        with self.assertRaisesRegex(ValueError, "must be idle"):
+            self.act_with_readbacks("bed/65", [], expected_serial="SN-C5P")
+        self.assertNotIn("/control", [path for path, _ in self.calls])
+
+        self.detail.update(status="ready")
+        for pid, model in (("29", "Creator 5 Pro"), ("28", "Creator 5"),
+                           ("26", "AD5X"), ("23", "Adventurer 5M")):
+            with self.subTest(model=model):
+                self.detail.update(pid=pid, model=model)
+                if pid != "29":
+                    self.detail.pop("chamberTargetTemp", None)
+                if pid in ("26", "23"):
+                    self.detail.pop("nozzleTargetTemps", None)
+                for target in (65, 0):
+                    self.calls.clear()
+                    result = self.act_with_readbacks(f"bed/{target}", [], expected_serial="SN-C5P")
+                    self.assertEqual(result.outcome, "confirmed")
+                    controls = [body["payload"]["args"] for path, body in self.calls if path == "/control"]
+                    self.assertEqual(len(controls), 1)
+                    self.assertEqual(controls[0]["platform"], target or -100)
+                    self.assertEqual(controls[0]["chamber"], -200)
+                    if pid in ("29", "28"):
+                        self.assertEqual(controls[0]["nozzles"], [-200]*4)
+                    else:
+                        self.assertEqual(controls[0]["rightNozzle"], -200)
+                        self.assertEqual(controls[0]["leftNozzle"], -200)
 
     def test_light_requires_observed_change_and_slot_uses_model_palette(self):
         self.assertEqual(self.act_with_readbacks("light/off", []), "Off")
@@ -1879,7 +1912,7 @@ class CreatorHTTPTests(unittest.TestCase):
             ("timer60", "delayClose_cmd", {"automaticShutdown": "open", "shutdownAfterTime": 60}),
             ("clear", "errorCodeCtrl_cmd", {"action": "clearErrorCode", "errorCode": "E0048"}),
         ):
-            with self.subTest(key=key):
+            with self.subTest(key=key), patch.object(plugin, "ad5x_axis_position", return_value=110):
                 if key == "clear":
                     self.detail["errorCode"] = "E0048"
                 self.calls.clear()
@@ -1889,7 +1922,7 @@ class CreatorHTTPTests(unittest.TestCase):
                 if key in ("timer60", "clear"):
                     self.assertNotIn("not confirmed", result)
                 if cmd == "moveCtrl_cmd":
-                    self.assertIn("Axis limits could not be checked", result)
+                    self.assertEqual(result, "Printer accepted the command.")
 
     def test_ad5x_checks_travel_before_http_jog_when_position_is_available(self):
         self.detail.update(pid="0026", model="AD5X", status="ready", moveCtrl=1, measure="220x220x220")

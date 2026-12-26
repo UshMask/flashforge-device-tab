@@ -2,6 +2,12 @@
 
 [Quick start](../README.md#quick-start)
 
+## Bed temperature
+
+On an idle printer, select the bed reading in **Monitor**. Check the printer name and address, choose a preset or enter a target, then select **Apply**. Use **Turn off** to stop heating.
+
+The plugin accepts 30–100 °C on Adventurer 5M / 5M Pro and AD5X, and 30–110 °C on Creator 5 / 5 Pro. It requires authenticated readings. If the result is unconfirmed, check the bed, nozzle and chamber targets on the printer before retrying. This feature has only been tested with simulators.
+
 ## Manual control by model
 
 ![Manual control on a simulated idle Adventurer 5M](orca-cloud/04-manual-control.png)
@@ -16,9 +22,8 @@
 Manual commands require an idle printer. Where available, the shutdown timer offers Off, 30, 60
 and 120 minutes. The manual controls were verified with simulated printers.
 TCP axis jogs check the current position against the model's print envelope
-before sending a move. On AD5X, the plugin also checks the target when the
-printer reports its position over TCP. HTTP-only AD5X setups keep the existing
-jog controls and report when the plugin could not check the limits.
+before sending a move. On AD5X, the plugin blocks axis jogs when it cannot
+read the position over TCP to check the travel limits.
 On the Adventurer 5M and 5M Pro, **Release motors** removes motor holding torque
 while the printer is idle. The axes can move by hand. Manual movement stays
 locked, including after reconnecting, until **Home** completes in the plugin.

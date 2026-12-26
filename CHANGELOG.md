@@ -1,5 +1,13 @@
 ﻿# Changelog
 
+## 1.18.0
+
+- Select the bed temperature in **Monitor** to set a target or turn heating off while the printer is idle. This feature is experimental on Adventurer 5M / 5M Pro, AD5X and Creator 5 / 5 Pro. Tested with simulators only. Check the targets on the printer before relying on them.
+- Identify printers by address and serial suffix where available. Print confirmation now recovers when fresh readings return and stays locked if a required material is missing.
+- See when the camera is waiting for a frame or has disconnected. Use **Reconnect** to try again.
+- The monitor retries offline printers less often and resumes normal updates after reconnecting. It also filters stale layer counts when a new job starts.
+- AD5X axis jogs now require a known position. The panel reports failures to release printer control even if the original command also failed.
+
 ## 1.17.0
 
 - Set up a new printer or revisit an existing one in Settings → Connection → Setup wizard. Check the IP address, enter a CheckCode and serial number when needed, choose a tab and test the camera.

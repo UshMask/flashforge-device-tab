@@ -21,6 +21,7 @@ async function main() {
     const html = await (await fetch(pageUrl)).text();
     const a = '127.0.0.1', b = '127.0.0.2';
     const transfers = [], errors = [], catalogs = [];
+    let readingDelay = 0;
     let printers = [{host:a,name:'Printer A',code:''}, {host:b,name:'Printer B',code:''}];
     browser = await chromium.launch({channel:'chrome',headless:true});
     const page = await browser.newPage();
@@ -43,7 +44,7 @@ async function main() {
           placement:'flashforge',savedPlacement:'flashforge'}});
       }
       if (routeName === 'status') return route.fulfill({json:{
-        state:'READY',status:'Ready',active:false,observedAt:Date.now()/1000,
+        state:'READY',status:'Ready',active:false,observedAt:Date.now()/1000 - readingDelay,
         temperatures:{nozzle:24,bed:24},info:{model:'Adventurer 5M'},fileCatalogRevision:2
       }});
       if (routeName === 'telemetry') return route.fulfill({json:{
@@ -75,10 +76,25 @@ async function main() {
     await editor.fill((await editor.inputValue()).split('\n').reverse().join('\n'));
     await Promise.all([page.waitForEvent('load'),page.locator('#settingsSave').click()]);
     await page.waitForFunction(host => document.querySelector('#devicePicker').value === host, b);
+    // Keep a 5M confirmation open across fresh, delayed and recovered polls.
+    await page.waitForFunction(host => printOptions?.printer === host && statusAvailable, b);
+    await page.evaluate(() => openPrint({id:'a'.repeat(32), name:'stored.gcode'}));
+    const print = page.locator('#confirmPrint');
+    await page.locator('#confirmPrint:enabled').waitFor();
+    readingDelay = 60;
+    await page.evaluate(() => updateStatus());
+    await page.locator('#confirmPrint:disabled').waitFor();
+    assert.match(await page.locator('#printSlotHint').textContent(), /Readings delayed/);
+    readingDelay = 0;
+    await page.evaluate(() => updateStatus());
+    await page.locator('#confirmPrint:enabled').waitFor();
+    assert.equal(await print.isEnabled(), true);
+    assert.equal(await page.locator('#printSlotHint').isHidden(), true);
+    await page.locator('#dismissPrint').click();
     if (!await page.locator('#files-section').evaluate(node => node.open))
       await page.locator('#files-section summary').click();
     await page.locator('#uploadFile').click();
-    assert.equal(await page.locator('#uploadFilePrinter').textContent(), 'Printer B');
+    assert.equal(await page.locator('#uploadFilePrinter').textContent(), 'Printer B (' + b + ')');
     await page.locator('#uploadFileInput').setInputFiles({
       name:'review.gcode',mimeType:'text/plain',buffer:Buffer.from('; simulated test')
     });

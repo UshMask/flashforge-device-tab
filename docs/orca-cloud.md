@@ -2,6 +2,8 @@ Monitor FlashForge prints in OrcaSlicer’s **Printer** tab. See progress, time 
 
 **Windows x64 · OrcaSlicer 2.5.0 or later · Local network**
 
+**New in 1.18** · Select the bed temperature to set a target on supported idle printers. Bed heating is experimental and has only been tested with simulators.
+
 ![Monitor with camera and temperature chart](orca-cloud/01-monitor.png)
 
 ## Connect your printer
@@ -19,6 +21,11 @@ Monitor FlashForge prints in OrcaSlicer’s **Printer** tab. See progress, time 
 Open **Settings → Connection → Setup wizard** to add or check a printer. Change tabs under **Settings → Monitor → Tab placement**.
 
 ![Tab placement and temperature settings](orca-cloud/06-monitor-settings.png)
+
+## Security and destination notes
+
+- The monitor runs locally on `127.0.0.1`. Printer credentials come from the plugin settings. A custom camera connects to the address you enter.
+- OrcaSlicer uses the active profile for **Send/Print** from Prepare. The plugin warns when the monitored printer and the profile destination differ.
 
 [Model compatibility and troubleshooting](https://github.com/UshMask/flashforge-device-tab#compatibility)
 

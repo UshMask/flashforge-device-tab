@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build single-file release and run unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p verified
+          cp -r tests verified/tests
+          python tools/build_release.py flashforge_device_tab.py verified/flashforge_device_tab.py
+          python -B -m unittest discover -s verified/tests
+      - name: Check panel regressions
+        run: node --test verified/tests/panel-regressions.test.cjs verified/tests/ux-fixes.test.cjs
