@@ -4,7 +4,7 @@
 # name = "FlashForge Device Tab"
 # description = "Follow local FlashForge prints in OrcaSlicer's Device or FlashForge tab."
 # author = "Max"
-# version = "1.18.0"
+# version = "1.19.0"
 # ///
 import base64
 import errno
@@ -197,6 +197,7 @@ MONITOR_JOB_CONTENT = JOB_CARD_CONTENT.substitute(
               <span id="status" class="connection" role="status">{{t:Connecting…}}</span>
               <button class="jobs-link" id="diagnose" type="button" data-icon="find">{{t:Check connection}}</button>
             </div>
+            <div id="monitorIdentity" hidden></div>
             <div class="monitor-job-tools">
               <button class="jobs-link" id="cameraOpen" type="button" data-icon="camera" aria-haspopup="dialog">{{t:Camera}}</button>
               <button class="jobs-link" id="quickLight" type="button" data-icon="light" aria-pressed="false" title="{{t:Chamber light}}" aria-label="{{t:Chamber light}}" hidden></button>
@@ -209,8 +210,10 @@ MONITOR_JOB_CONTENT = JOB_CARD_CONTENT.substitute(
             <span id="jobMeta"><span id="layers"></span><span id="elapsed"></span><span id="filament"></span></span>
             <span id="time"><strong id="remaining"></strong> <span id="finishTime" hidden></span></span>
           </div>''',
-    actions='<button class="jobs-link" id="reprintJob" type="button" data-icon="refresh" hidden disabled>{{t:Print again}}</button>',
+    actions='<button class="jobs-link" id="reprintJob" type="button" data-icon="refresh" hidden disabled>{{t:Print again}}</button><button type="button" class="jobs-link" id="monitorClear" data-icon="check" hidden>{{t:Bed is clear}}</button>',
     extra='''<p class="jobs-meta" id="timeHint" hidden></p>
+          <div id="operation" role="status" hidden></div>
+          <p class="jobs-meta" id="monitorIssue" role="status" hidden></p>
           <p class="jobs-meta" id="jobControlHint" role="status" hidden></p>
           <p class="jobs-meta" id="actionStatus" role="status" hidden></p>''',
     print_buttons='''<button id="pausePrint" type="button" data-icon="pause" hidden>{{t:Pause}}</button>
@@ -477,7 +480,7 @@ main {padding-top:6px}
 .mc-icon {display:inline-block;width:1.45em;height:1.45em;flex:none;background:currentColor;mask:var(--image) center/contain no-repeat;-webkit-mask:var(--image) center/contain no-repeat}
 #manualPanel .jog-pad button[data-jog]:disabled {opacity:1;background:#48564e;color:#c6d0c9}
 #manualPanel .axis-toolbar button[data-manual="home"]:disabled {opacity:1;background:#505c54;color:#c6d0c9;border-color:#9faea3}
-#manualPanel button[data-travel-limited="true"]:enabled {filter:grayscale(1);opacity:.55}
+#manualPanel button[data-travel-limited="true"]:disabled {filter:grayscale(1);opacity:.55}
 .axis-toolbar button {display:flex;align-items:center;justify-content:center;gap:4px;min-height:28px;white-space:nowrap}
 .axis-toolbar button svg {display:block;flex:none;width:15px;height:15px;pointer-events:none}
 [data-released="false"] [data-lock-open],[data-released="true"] [data-lock-closed] {display:none}
@@ -881,6 +884,11 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
   --ui-font:14px;--ui-detail-font:12px;--ui-heading-font:15px;
   --action:var(--blue);--on-action:var(--panel)
 }
+:root[data-monitor-layout="camera"][data-theme="dark"]:has(#monitor:not([hidden])) {
+  --bg:#1e2022;--panel:#292c2f;--line:#414548;--track:#454b4d;
+  --text:#f3f5f6;--muted:#b3babe;--blue:#66dec7;--ok:#66dec7;
+  --bed-series:#ffb268;--danger:#ff918c;--action:#66dec7;--on-action:#102a25
+}
 :root[data-monitor-layout="camera"]:not([data-theme="dark"]) {
   --bg:#f1f4f6;--panel:#fff;--line:#cdd7de;--track:#dbe5e8;--blue:#006e61;
   --text:#19232d;--muted:#52636f;--ok:#007464;--danger:#a52730;
@@ -899,7 +907,7 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 :root[data-monitor-layout="camera"] .tabs button:hover {color:var(--blue)}
 :root[data-monitor-layout="camera"] #devicePicker {font-size:var(--ui-font);padding:6px 9px;max-width:min(330px,48vw)}
 :root[data-monitor-layout="camera"] #monitor {
-  grid-template-columns:minmax(0,1.78fr) minmax(365px,1fr);gap:var(--gap);align-items:start;
+  grid-template-columns:minmax(0,1.63fr) minmax(398px,1fr);gap:var(--gap);align-items:start;
   font-size:var(--ui-font)
 }
 :root[data-monitor-layout="camera"] #monitor .panel {border-radius:var(--curve);min-width:0}
@@ -920,115 +928,253 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 #manualPanel[data-printing] #printingNote {display:inline;color:var(--muted);font-size:.88em;font-weight:400}
 #manualPanel[data-printing] #printingNote::before {content:"•";margin-right:.72em}
 :root[data-monitor-layout="camera"] #monitor .monitor-main {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap)}
-:root[data-monitor-layout="camera"] #monitor #files-section {order:0}
+:root[data-monitor-layout="camera"] #monitor #files-section {order:2}
 :root[data-monitor-layout="camera"] #monitor #manualPanel {order:1}
-:root[data-monitor-layout="camera"] #monitor #manualPanel:not([data-printing]) {order:-1}
+:root[data-monitor-layout="camera"] #monitor #manualPanel:not([data-printing]) {order:1}
+:root[data-monitor-layout="camera"] #monitor[data-phase="error"] #manualPanel:not([data-printing]) {order:-2}
+:root[data-monitor-layout="camera"] #monitor .monitor-main > #materials {order:-1}
 #monitor #jobPanel:not(.jobs-card) {
   grid-column:1;min-block-size:0;min-width:0;position:relative;display:grid;grid-template-columns:minmax(0,1fr);
   align-content:start;gap:var(--gap)
 }
-#jobPanel:not(.jobs-card) #camera {
+:is(#jobPanel,#printerTools).workspace-column #camera {
   grid-area:auto;width:100%;position:relative;aspect-ratio:auto;overflow:hidden;
   padding:7px;background:var(--panel);border:1px solid var(--line);border-radius:var(--curve)
 }
-#jobPanel:not(.jobs-card) #camera .jobs-media-frame {position:relative;border-radius:6px;background:#0b0f13}
-#jobPanel:not(.jobs-card) #camera .jobs-media-frame:has(#cameraBanner:not([hidden])) {min-height:220px}
+:is(#jobPanel,#printerTools).workspace-column #camera .jobs-media-frame {position:relative;border-radius:6px;background:#0b0f13}
+:is(#jobPanel,#printerTools).workspace-column #camera .jobs-media-frame:has(#cameraBanner:not([hidden])) {min-height:220px}
 .jobs-camera:has(#cameraBanner:not([hidden])) .jobs-camera-tools {display:none}
 .jobs-camera:has(#cameraBanner:not([hidden])) {min-height:120px}
-#jobPanel:not(.jobs-card) #cameraImage {
-  position:relative;display:block;width:100%;height:auto;max-height:76vh;min-height:min(37vw,45vh);object-fit:contain
+:is(#jobPanel,#printerTools).workspace-column #cameraImage {
+  position:relative;display:block;width:100%;height:auto;max-height:61vh;min-height:min(30vw,38vh);object-fit:contain
 }
-#jobPanel:not(.jobs-card) #camera .jobs-camera-tools {top:12px;right:12px;gap:8px}
-#jobPanel:not(.jobs-card) #camera .jobs-camera-tools button {width:36px;height:36px;background:#111921d9;color:#fff;border:1px solid #ffffff47}
-#jobPanel:not(.jobs-card) #camera .jobs-camera-tools svg {width:20px;height:20px}
-#jobPanel:not(.jobs-card) #camera .jobs-camera-tools button:hover {border-color:#fff}
-#jobPanel:not(.jobs-card) #camera figcaption {left:16px;bottom:16px;font-size:13px;max-width:94%}
-#jobPanel:not(.jobs-card) #camera figcaption:has(#snapshotError:empty) {display:none}
-#jobPanel:not(.jobs-card) #cameraOpen {text-align:left;font-size:1em;padding:10px 12px;border-radius:var(--curve);font-weight:600}
-#jobPanel:not(.jobs-card):has(#camera:not([hidden])) #cameraOpen {
+:is(#jobPanel,#printerTools).workspace-column #camera .jobs-camera-tools {top:12px;right:12px;gap:8px}
+:is(#jobPanel,#printerTools).workspace-column #camera .jobs-camera-tools button {width:36px;height:36px;background:#111921d9;color:#fff;border:1px solid #ffffff47}
+:is(#jobPanel,#printerTools).workspace-column #camera .jobs-camera-tools svg {width:20px;height:20px}
+:is(#jobPanel,#printerTools).workspace-column #camera .jobs-camera-tools button:hover {border-color:#fff}
+:is(#jobPanel,#printerTools).workspace-column #camera figcaption {left:16px;bottom:16px;font-size:13px;max-width:94%}
+:is(#jobPanel,#printerTools).workspace-column #camera figcaption:has(#snapshotError:empty) {display:none}
+:is(#jobPanel,#printerTools).workspace-column #cameraOpen {text-align:left;font-size:1em;padding:10px 12px;border-radius:var(--curve);font-weight:600}
+:is(#jobPanel,#printerTools).workspace-column:has(#camera:not([hidden])) #cameraOpen {
   position:absolute;z-index:2;top:20px;left:20px;background:#111921db;color:white;
   border:1px solid #ffffff38;padding:7px 12px;font-size:.95em;border-radius:6px
 }
-#jobPanel:not(.jobs-card):has(#camera:not([hidden])) #cameraOpen::before {color:#81efda;background:currentColor}
-#jobPanel:not(.jobs-card) #cameraOpen:hover {border-color:var(--blue)}
+:is(#jobPanel,#printerTools).workspace-column:has(#camera:not([hidden])) #cameraOpen::before {color:#81efda;background:currentColor}
+:is(#jobPanel,#printerTools).workspace-column #cameraOpen:hover {border-color:var(--blue)}
 :root[data-monitor-layout="camera"] #printerTools {
-  display:flex;flex-direction:column;gap:0;min-width:0;padding:var(--inset);
-  border:1px solid var(--line);border-radius:var(--curve);background:var(--panel)
+  display:flex;flex-direction:column;gap:var(--gap);min-width:0;padding:0
 }
-#printerTools #job {
+:is(#printerTools,#jobPanel.workspace-column) #job {
   display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.65em .5em;
-  align-items:center;position:relative;min-width:0;padding-bottom:1.3em;
-  --preview:76px
+  align-items:center;position:relative;min-width:0;padding:var(--inset);
+  border:1px solid var(--line);border-radius:var(--curve);background:var(--panel);--preview:54px
 }
-#printerTools #job :is(.jobs-media,.jobs-body,.jobs-file-row,#jobMetrics,#time,#jobMeta) {display:contents;font-size:inherit;color:inherit}
-#printerTools #job .jobs-fallback svg {width:42%;height:auto}
-#printerTools #job .jobs-fallback span {font-size:clamp(10px,.87vw,13px)}
-#printerTools #job .jobs-model {position:absolute;inset:0 auto auto 0;width:var(--preview);height:var(--preview);margin:0}
-#printerTools #job .jobs-model img {object-fit:contain}
-#printerTools #job .jobs-file {grid-area:1/1/2/-1;margin-left:calc(var(--preview) + 1em);align-self:end;
-  font-size:1.36em;line-height:1.24;font-weight:650;min-width:0;max-width:calc(100% - var(--preview) - 1em);overflow-wrap:anywhere;min-height:1.3em}
-#printerTools #job .jobs-printer-heading {grid-area:2/1/3/-1;padding-left:calc(var(--preview) + 1.36em);
-  min-height:calc(var(--preview) - 2.4em);margin:0;align-items:flex-start;gap:.25em}
-#printerTools #job-title {position:absolute;overflow:hidden;clip-path:inset(50%);width:1px;height:1px}
-#printerTools #job .connection {font-size:1.04em;white-space:normal;overflow-wrap:anywhere}
-#printerTools #job .connection::before {width:9px;height:9px}
-#printerTools #job .jobs-link {border:none;background:none;color:var(--blue);font-size:.91em}
-#printerTools #job .jobs-percent {grid-area:3/1;color:var(--blue);font-size:2.35em;line-height:1.14;letter-spacing:-.03em}
-#printerTools #job #remaining {grid-area:3/2;text-align:right;font-size:1.33em;line-height:1.2;overflow-wrap:anywhere}
-#printerTools #job #remaining small {display:block;margin-top:.25em;font-size:.73em;font-weight:400;color:var(--muted)}
-#printerTools #job progress {grid-area:4/1/5/-1;height:clamp(10px,1.07vw,16px);border-radius:16px}
-#printerTools #job progress::-webkit-progress-value,#printerTools #job progress::-webkit-progress-bar {border-radius:16px}
-#printerTools #layers {grid-area:5/1}
-#printerTools #finishTime {grid-area:5/2;text-align:right}
-#printerTools #job :is(#elapsed,#filament) {font-size:.76em;color:var(--muted);overflow-wrap:anywhere}
-#printerTools #elapsed {grid-area:6/1}
-#printerTools #filament {grid-area:6/2;text-align:right}
-#printerTools #job :is(.jobs-last,.jobs-completion-hint,.jobs-actions,#actionStatus,#timeHint) {
+:is(#printerTools,#jobPanel.workspace-column) #job :is(.jobs-media,.jobs-body,.jobs-file-row,#jobMetrics,#time,#jobMeta) {display:contents;font-size:inherit;color:inherit}
+:is(#printerTools,#jobPanel.workspace-column) #job .jobs-model {display:none;margin:0}
+:is(#printerTools,#jobPanel.workspace-column) #job .jobs-model:has(#jobImage:not([hidden])) {
+  display:block;position:absolute;top:var(--inset);right:var(--inset);width:var(--preview);height:var(--preview);border-radius:6px
+}
+:is(#printerTools,#jobPanel.workspace-column) #job .jobs-model img {object-fit:contain}
+:is(#printerTools,#jobPanel.workspace-column) #job .jobs-file {grid-area:2/1/3/-1;font-size:1.32em;line-height:1.3;font-weight:650;
+  min-width:0;overflow-wrap:anywhere;min-height:1.35em;color:var(--text)}
+:is(#printerTools,#jobPanel.workspace-column) #job .jobs-printer-heading {grid-area:1/1/2/-1;margin:0;align-items:center;gap:4px 10px}
+:is(#printerTools,#jobPanel.workspace-column) #job:has(#jobImage:not([hidden])) :is(.jobs-file,.jobs-printer-heading) {margin-right:calc(var(--preview) + 10px)}
+:is(#printerTools,#jobPanel.workspace-column) #monitorIdentity {font-size:var(--ui-detail-font);overflow-wrap:anywhere;min-width:0;color:var(--muted)}
+:is(#printerTools,#jobPanel.workspace-column) #job :is(#jobControlHint,#monitorIssue) {grid-column:1/-1;margin:0;overflow-wrap:anywhere}
+:is(#printerTools,#jobPanel.workspace-column) #job #monitorIssue {grid-row:3;color:var(--danger);font-weight:600}
+#monitor[data-phase=error] :is(#printerTools,#jobPanel.workspace-column) #job {border-color:var(--danger);background:color-mix(in srgb,var(--danger) 7%,var(--panel))}
+#monitor[data-phase=error] :is(#printerTools,#jobPanel.workspace-column) #job .connection {color:var(--danger)}
+#monitor:is([data-phase=error],[data-phase=offline]) :is(#printerTools,#jobPanel.workspace-column) #job :is(.jobs-percent,progress,#jobMetrics,.jobs-last,#timeHint) {display:none}
+#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job #monitorIssue {color:var(--muted)}
+#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job > * {opacity:1}
+#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job .jobs-file {color:var(--muted);font-size:1em}
+#monitor[data-phase=offline] .workspace-column :is(.readouts,#nozzleCards,#slots) {opacity:.55}
+#monitor:is([data-phase=error],[data-phase=offline]) :is(#printerTools,#jobPanel.workspace-column) #job[data-active=false] .jobs-file,
+#monitor[data-phase=complete] :is(#printerTools,#jobPanel.workspace-column) #job:has(.jobs-last:not([hidden])) .jobs-file {display:none}
+#monitor[data-phase=error] :is(#printerTools,#jobPanel.workspace-column) #job #monitorIssue {font-size:1.08em}
+#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job #monitorIssue {grid-row:auto}
+#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job .jobs-file {grid-row:auto}
+#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job .jobs-printer-heading {min-height:0}
+#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job .connection {font-size:1.15em;font-weight:600}
+#monitor :is(#printerTools,#jobPanel.workspace-column) #job:has(#jobImage:not([hidden])) {min-height:calc(var(--preview) + 2 * var(--inset) + 2px)}
+:is(#printerTools,#jobPanel.workspace-column) #job #monitorClear {display:inline-flex;align-items:center;gap:6px;border:1px solid var(--blue);padding:7px 12px}
+:is(#printerTools,#jobPanel.workspace-column) #job .jobs-actions:has(#monitorClear:not([hidden])) {justify-content:space-between}
+:is(#printerTools,#jobPanel.workspace-column) #job #monitorIdentity {font-variant-numeric:tabular-nums}
+#monitor[data-phase=paused] :is(#printerTools,#jobPanel.workspace-column) #job {border-color:var(--warn)}
+#monitor[data-phase=paused] :is(#printerTools,#jobPanel.workspace-column) #job .jobs-percent {color:var(--warn)}
+#monitor[data-phase=heating] :is(#printerTools,#jobPanel.workspace-column) #job :is(progress,.jobs-percent,#time) {display:none}
+#monitor[data-phase=heating] :is(#jobPanel,#printerTools).workspace-column #readingsPanel dd strong {color:var(--bed-series)}
+#monitor[data-phase=ready] :is(#printerTools,#jobPanel.workspace-column) #job .connection {font-size:1.18em;font-weight:600}
+:is(#printerTools,#jobPanel.workspace-column) #job .jobs-model:has(#jobImage:not([hidden])) .jobs-media-frame {height:100%}
+:is(#printerTools,#jobPanel.workspace-column) #job-title {display:flex;align-items:center;gap:7px;font-size:var(--ui-heading-font)}
+:is(#printerTools,#jobPanel.workspace-column) #job .jobs-printer-identity {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+:is(#printerTools,#jobPanel.workspace-column) #job[data-active=false] .jobs-file {font-size:1em;font-weight:400;color:var(--muted)}
+:is(#printerTools,#jobPanel.workspace-column) #job:has(.jobs-last:not([hidden])) .jobs-file {display:none}
+:is(#printerTools,#jobPanel.workspace-column) #job .connection {font-size:1.04em;white-space:normal;overflow-wrap:anywhere}
+:is(#printerTools,#jobPanel.workspace-column) #job .connection::before {width:9px;height:9px}
+:is(#printerTools,#jobPanel.workspace-column) #job .jobs-link {border:none;background:none;color:var(--blue);font-size:.91em}
+:is(#printerTools,#jobPanel.workspace-column) #job .jobs-percent {grid-area:3/1;color:var(--blue);font-size:2.35em;line-height:1.14;letter-spacing:-.03em}
+:is(#printerTools,#jobPanel.workspace-column) #job #remaining {grid-area:3/2;text-align:right;font-size:1.33em;line-height:1.2;overflow-wrap:anywhere}
+:is(#printerTools,#jobPanel.workspace-column) #job #remaining small {display:block;margin-top:.25em;font-size:.73em;font-weight:400;color:var(--muted)}
+:is(#printerTools,#jobPanel.workspace-column) #job progress {grid-area:4/1/5/-1;height:8px;border-radius:16px}
+:is(#printerTools,#jobPanel.workspace-column) #job progress::-webkit-progress-value,:is(#printerTools,#jobPanel.workspace-column) #job progress::-webkit-progress-bar {border-radius:16px}
+:is(#printerTools,#jobPanel.workspace-column) #layers {grid-area:5/1}
+:is(#printerTools,#jobPanel.workspace-column) #finishTime {grid-area:5/2;text-align:right}
+:is(#printerTools,#jobPanel.workspace-column) #job :is(#elapsed,#filament) {font-size:.76em;color:var(--muted);overflow-wrap:anywhere}
+:is(#printerTools,#jobPanel.workspace-column) #elapsed {grid-area:6/1}
+:is(#printerTools,#jobPanel.workspace-column) #filament {grid-area:6/2;text-align:right}
+:is(#printerTools,#jobPanel.workspace-column) #job :is(.jobs-last,.jobs-completion-hint,.jobs-actions,#actionStatus,#timeHint) {
   grid-column:1/-1;min-width:0;font-size:.93em;overflow-wrap:anywhere
 }
-#printerTools #job .jobs-last {grid-row:3}
-#printerTools #job .jobs-completion-hint {grid-row:4}
-#printerTools #job #jobActions {display:flex;gap:.8em;padding:0;margin-top:.7em}
-#printerTools #job #jobActions:not(:has(button:not([hidden]))) {display:none}
-#printerTools #jobActions button {min-width:0;flex:1.45 1 0;padding:.77em .28em;font-size:1.05em;
+:is(#printerTools,#jobPanel.workspace-column) #job .jobs-last {grid-row:3}
+:is(#printerTools,#jobPanel.workspace-column) #job .jobs-completion-hint {grid-row:4}
+:is(#printerTools,#jobPanel.workspace-column) #job #jobActions {display:flex;gap:.8em;padding:0;margin-top:.7em}
+:is(#printerTools,#jobPanel.workspace-column) #job #jobActions:not(:has(button:not([hidden]))) {display:none}
+:is(#printerTools,#jobPanel.workspace-column) #jobActions button {min-width:0;flex:1.45 1 0;padding:.77em .28em;font-size:1.05em;
   background:var(--action);color:var(--on-action);font-weight:600;border:1px solid transparent;border-radius:7px}
-#printerTools #jobActions #cancelPrint {flex:1 1 0;background:none;color:var(--danger);border-color:var(--danger)}
-#printerTools #jobActions #cancelPrint.armed {background:#a53135;color:white}
-#printerTools #jobActions button:hover {filter:brightness(.91)}
-#printerTools #jobActions button:disabled {opacity:.55}
-:root[data-monitor-layout="camera"] #printerTools > :is(details.panel,#nativePage) {
-  border:none;border-top:1px solid var(--line);border-radius:0;background:transparent
+:is(#printerTools,#jobPanel.workspace-column) #jobActions #cancelPrint {flex:1 1 0;background:none;color:var(--danger);border-color:transparent}
+:is(#printerTools,#jobPanel.workspace-column) #jobActions #cancelPrint.armed {background:#a53135;color:white}
+:is(#printerTools,#jobPanel.workspace-column) #jobActions button:hover {filter:brightness(.91)}
+:is(#printerTools,#jobPanel.workspace-column) #jobActions button:disabled {opacity:.55}
+:root[data-monitor-layout="camera"] :is(#printerTools,#jobPanel.workspace-column) > :is(details.panel,#nativePage) {
+  padding-inline:var(--inset);border:1px solid var(--line);border-radius:var(--curve);background:var(--panel)
 }
-:root[data-monitor-layout="camera"] #printerTools > details.panel > summary.panel-title {padding:10px 3px;background:transparent}
-:root[data-monitor-layout="camera"] #printerTools #readingsPanel {position:relative;padding-bottom:0;order:0}
-#printerTools #readingsPanel .readouts {display:flex;flex-direction:column;gap:6px;padding:0 3px 10px}
-#printerTools #readingsPanel .readout {display:flex;align-items:center;gap:.6em;min-width:0}
-#printerTools #readingsPanel dt {display:flex;align-items:center;gap:.65em;color:var(--text);font-size:1em;max-width:51%;overflow-wrap:anywhere}
-#printerTools #readingsPanel dt::before {content:"";flex:none;width:1.22em;height:1.22em;background:currentColor;mask:var(--read-icon) center/contain no-repeat}
-#printerTools #readingsPanel dd {flex:1;display:flex;align-items:center;justify-content:end;gap:.25em;margin:0;min-width:0;font-size:1em}
-#printerTools #readingsPanel dd span {white-space:nowrap;color:var(--muted)}
-#printerTools #readingsPanel dd strong {font-size:1.16em;color:var(--text);white-space:nowrap}
-#printerTools .connection-footer {padding:0;border:0;position:absolute;top:12px;right:22px;font-size:var(--ui-detail-font);max-width:40%}
-:root[data-monitor-layout="camera"] #printerTools #readingsPanel[open] summary.panel-title {padding-right:43%}
-#printerTools #readingsPanel[open] summary::before {position:absolute;right:5px;width:7px}
-#printerTools #freshness {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#printerTools .connection-meta {min-width:0}
-#printerTools .reading-trend-button {display:flex;align-items:center;gap:6px;flex:1;min-width:24px;
-  max-width:185px;min-height:28px;padding:2px 6px;background:transparent;border-color:transparent;color:var(--muted)}
-#printerTools .reading-trend-button:hover,#printerTools .reading-trend-button:focus-visible {border-color:var(--line)}
-#printerTools .reading-trend-button::after {content:"";flex:0 0 5px;height:5px;border:solid currentColor;
+:root[data-monitor-layout="camera"] :is(#printerTools,#jobPanel.workspace-column) > details.panel > summary.panel-title {padding:13px 0;background:transparent}
+:root[data-monitor-layout="camera"] #monitor #materials {min-width:0}
+:root[data-monitor-layout="camera"] #monitor #slots {grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;padding:0 12px 12px}
+:root[data-monitor-layout="camera"] #monitor .slot {display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;
+  align-items:center;gap:6px;padding:9px;text-align:left;min-width:0;line-height:1.3;color:var(--muted)}
+:root[data-monitor-layout="camera"] #monitor .slot.active {background:color-mix(in srgb,var(--blue) 10%,var(--bg))}
+.slot-check,.set-label {display:none}
+:root[data-monitor-layout="camera"] #monitor .slot-check {display:inline;color:var(--blue)}
+:root[data-monitor-layout="camera"] #monitor .slot span:first-child {grid-column:1/-1;grid-row:1;font-weight:650;font-size:1.12em;color:var(--text)}
+:root[data-monitor-layout="camera"] #monitor .slot.active span:first-child {color:var(--blue)}
+:root[data-monitor-layout="camera"] #monitor .slot.empty span:first-child {color:var(--muted)}
+:root[data-monitor-layout="camera"] #monitor .slot span:last-child {color:var(--text);font-weight:600;grid-column:2;grid-row:2}
+:root[data-monitor-layout="camera"] #monitor .slot .spool {grid-column:1;grid-row:2;width:25px;height:25px;margin:0}
+:root[data-monitor-layout="camera"] #monitor .slot.empty .spool {border:2px dashed var(--muted);background:none;opacity:.65}
+:root[data-monitor-layout="camera"] #monitor .slot.empty span:last-child {font-weight:400;color:var(--muted)}
+:root[data-monitor-layout="camera"] #monitor .slot[data-icon]::before {width:12px;height:12px}
+:is(#jobPanel,#printerTools).workspace-column #nozzleCards {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding-bottom:10px}
+:is(#jobPanel,#printerTools).workspace-column #nozzleCards button {display:grid;min-width:0;gap:4px;text-align:left;align-content:start;
+  padding:8px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--text);white-space:normal;overflow-wrap:anywhere}
+:is(#jobPanel,#printerTools).workspace-column #nozzleCards button:disabled {opacity:1;cursor:default}
+:is(#jobPanel,#printerTools).workspace-column #nozzleCards button[aria-expanded=true] {border-color:var(--muted);box-shadow:inset 0 -3px var(--blue)}
+:is(#jobPanel,#printerTools).workspace-column #nozzleCards button[data-has-target=true] small {color:var(--bed-series);font-weight:600;overflow-wrap:anywhere}
+:is(#jobPanel,#printerTools).workspace-column #nozzleCards button:hover:enabled {border-color:var(--blue)}
+:is(#jobPanel,#printerTools).workspace-column #nozzleCards button span {font-weight:600}
+:is(#jobPanel,#printerTools).workspace-column #nozzleCards button:enabled span::after {content:"";float:right;width:6px;height:6px;margin:3px;
+  border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+:is(#jobPanel,#printerTools).workspace-column #nozzleCards button[aria-expanded=true] span::after {transform:rotate(225deg);color:var(--blue)}
+:is(#jobPanel,#printerTools).workspace-column #nozzleCards strong {font-size:1.14em}
+:is(#jobPanel,#printerTools).workspace-column #nozzleCards small {color:var(--muted);font-size:.84em}
+:is(#jobPanel,#printerTools).workspace-column #otherTools,:is(#jobPanel,#printerTools).workspace-column #readingsPanel:has(#nozzleCards:not([hidden])) #singleNozzle {display:none}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel .readout {border-top:1px solid var(--line);padding-block:5px}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel dd {flex-wrap:wrap}
+:root[data-monitor-layout="camera"] :is(#jobPanel,#printerTools).workspace-column #readingsPanel {position:relative;padding-bottom:0;order:0}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel .readouts {display:flex;flex-direction:column;gap:6px;padding:0 3px 10px}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel .readout {display:flex;align-items:center;gap:4px .6em;min-width:0;flex-wrap:wrap}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel dt {display:flex;align-items:center;gap:.65em;color:var(--text);font-size:1em;max-width:51%;overflow-wrap:anywhere}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel dt::before {content:"";flex:none;width:1.22em;height:1.22em;background:currentColor;mask:var(--read-icon) center/contain no-repeat}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel dd {flex:1;display:flex;align-items:center;justify-content:end;gap:.25em;margin:0;min-width:0;font-size:1em}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel dd:not(.reading-detail) span {white-space:nowrap;color:var(--muted)}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel dd strong {font-size:1.16em;color:var(--text);white-space:nowrap}
+:is(#jobPanel,#printerTools).workspace-column .connection-footer {padding:0;border:0;position:absolute;top:14px;right:calc(var(--inset) + 20px);font-size:var(--ui-detail-font);max-width:40%}
+:root[data-monitor-layout="camera"] :is(#jobPanel,#printerTools).workspace-column #readingsPanel[open] summary.panel-title {padding-right:43%}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel[open] summary::before {position:absolute;right:var(--inset);width:7px}
+:is(#jobPanel,#printerTools).workspace-column #freshness {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:is(#jobPanel,#printerTools).workspace-column .connection-meta {min-width:0}
+:is(#jobPanel,#printerTools).workspace-column .reading-trend-button {display:flex;align-items:center;gap:6px;flex:1;min-width:24px;
+  max-width:65%;min-height:28px;padding:2px 6px;background:transparent;border-color:transparent;color:var(--muted)}
+:is(#jobPanel,#printerTools).workspace-column .reading-trend-button:hover,:is(#jobPanel,#printerTools).workspace-column .reading-trend-button:focus-visible {border-color:var(--line)}
+:is(#jobPanel,#printerTools).workspace-column .reading-trend-button::after {content:"";flex:0 0 5px;height:5px;border:solid currentColor;
   border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translateY(-2px)}
-#printerTools .reading-trend-button[aria-expanded="true"]::after {transform:rotate(225deg) translateY(-2px)}
-#printerTools .reading-trend {display:block;flex:1;min-width:0;width:0;height:1.35em;color:var(--blue)}
-#printerTools #bedTrend {color:var(--bed-series)}
+:is(#jobPanel,#printerTools).workspace-column .reading-trend-button[aria-expanded="true"]::after {transform:rotate(225deg) translateY(-2px)}
+:is(#jobPanel,#printerTools).workspace-column .reading-trend {display:block;flex:1;min-width:0;width:0;height:1.35em;color:var(--blue)}
+:is(#jobPanel,#printerTools).workspace-column #bedTrend {color:var(--bed-series)}
+:is(#jobPanel,#printerTools).workspace-column .reading-trend-button[aria-expanded=true] .reading-trend {display:none}
+:is(#jobPanel,#printerTools).workspace-column .reading-trend-button[aria-expanded=true] {max-width:none;justify-content:end}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel .reading-trend-button .chart-legend {flex:1;justify-content:center;min-width:0;margin:0;line-height:1.35}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel .chart-legend span {white-space:normal;overflow-wrap:anywhere;font-size:12px;font-weight:400}
+:is(#jobPanel,#printerTools).workspace-column .sample-value {min-height:1.35em;line-height:1.35}
 #monitor.stale .reading-trend {visibility:hidden}
-#printerTools #temperaturesPanel .tool-body {padding:0 0 1em}
-#printerTools #temperaturesPanel .chart-trend {font-size:.76em}
-#printerTools > #nativePage {display:block;font-size:1em;font-weight:600;text-decoration:none;padding:11px 3px}
-#printerTools > #nativePage:hover {text-decoration:underline}
-#printerTools > #nativePage::before {margin-right:.72em}
-:root[data-monitor-layout="camera"] #printerTools #printerDetails:not([open]) summary {padding-bottom:0}
-:root[data-monitor-layout="camera"] #printerTools #printerDetails .detail-groups {padding-inline:0}
+:is(#jobPanel,#printerTools).workspace-column .readout:has(.reading-trend-button:not([hidden])) {cursor:pointer}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel .reading-detail {flex:1 0 100%;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);
+  gap:3px;cursor:auto;margin:0;padding:0;line-height:1.35}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel .reading-detail [hidden] {display:none!important}
+:is(#jobPanel,#printerTools).workspace-column .reading-detail .chart {height:158px;touch-action:pan-y}
+:is(#jobPanel,#printerTools).workspace-column .reading-detail .chart:focus-visible {outline:1px solid var(--blue);border-radius:4px}
+.plot-head {display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:space-between}
+.plot-head .chart-legend {margin:0;gap:4px 10px;color:var(--muted)}
+:is(#jobPanel,#printerTools).workspace-column .connection-footer:has(#readingsRange:not([hidden])) {flex-wrap:nowrap;top:8px;max-width:48%}
+:is(#jobPanel,#printerTools).workspace-column #readingsRange {flex:none;font-size:12px;padding:4px 5px;max-width:100%;margin:0}
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel:has(#readingsRange:not([hidden])) summary.panel-title {padding-right:52%}
+:is(#printerTools,#jobPanel.workspace-column) :is(#bedTempForm,.nozzle-controls) {display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);padding:0;gap:5px;align-items:center}
+:is(#printerTools,#jobPanel.workspace-column) #bedTempForm :is(h2,#bedTempCurrent,#dismissBedTemp,#bedTempPrinter) {display:none}
+:is(#printerTools,#jobPanel.workspace-column) #bedTempForm :is(#bedTempPrinter,#bedTempStatus,#bedPresets) {grid-column:1/-1;margin:0;font-size:12px;overflow-wrap:anywhere}
+:is(#printerTools,#jobPanel.workspace-column) #bedTempForm #bedTempStatus:empty {display:none}
+#serviceDeck .heaters :is(#bedPresets,#nozzlePresets) {display:none;gap:4px}
+#serviceDeck .heaters .show-presets :is(#bedPresets,#nozzlePresets) {display:flex}
+#serviceDeck .heaters .bed-presets button {font-size:12px}
+#serviceDeck .heaters .bed-presets button[aria-pressed=true] {border-color:var(--blue);color:var(--blue)}
+#serviceDeck .axis-heading:has(#xyPosition) strong {display:none}
+#monitor #serviceDeck .heaters :is(#bedTempInput,#heatTarget) {font-variant-numeric:tabular-nums;text-align:center;height:32px;
+  width:82px;padding:4px 26px 4px 5px;appearance:textfield;border-radius:5px}
+#serviceDeck .heaters input::-webkit-inner-spin-button {appearance:none}
+#serviceDeck .heaters input:focus {outline:1px solid var(--blue);outline-offset:0;border-color:var(--blue)}
+#serviceDeck .heaters label {position:relative}
+#serviceDeck .heaters label::after {position:absolute;top:50%;right:9px;transform:translateY(-50%);pointer-events:none}
+#serviceDeck .heaters button:focus-visible {outline-offset:0}
+#serviceDeck .heaters > strong {display:grid;grid-template-columns:16px 1fr;align-items:center;gap:2px 6px}
+#serviceDeck .heaters > strong::before {content:"";width:16px;height:16px;background:currentColor;mask:var(--read-icon) center/contain no-repeat}
+#serviceDeck .heaters > strong small {grid-column:2;white-space:nowrap;font-variant-numeric:tabular-nums}
+#serviceDeck .heaters > .nozzle-label::before {color:var(--blue)}
+#serviceDeck .heaters > .bed-label::before {color:var(--bed-series)}
+:is(#printerTools,#jobPanel.workspace-column) #bedTempForm #bedPresets {grid-row:2}
+:is(#printerTools,#jobPanel.workspace-column) #bedTempForm {border-top:0}
+:is(#printerTools,#jobPanel.workspace-column) #bedTempForm .bed-actions {display:contents}
+:is(#printerTools,#jobPanel.workspace-column) :is(#bedTempForm,.nozzle-controls) label {font-size:0;display:block}
+:is(#printerTools,#jobPanel.workspace-column) :is(#bedTempForm,.nozzle-controls) label::after {content:" °C";font-size:13px;color:var(--muted)}
+:is(#printerTools,#jobPanel.workspace-column) :is(#bedTempInput,#heatTarget) {width:5em;font-size:13px;padding:5px}
+:is(#printerTools,#jobPanel.workspace-column) #bedTempForm button {min-height:32px}
+:is(#printerTools,#jobPanel.workspace-column) #bedTempForm #applyBedTemp {grid-area:1/2}
+:is(#printerTools,#jobPanel.workspace-column) #bedTempForm #applyBedTemp:enabled {color:var(--blue);font-weight:600}
+:is(#printerTools,#jobPanel.workspace-column) #bedTempForm #applyBedTemp::before {display:none}
+:is(#printerTools,#jobPanel.workspace-column) #bedTempForm #bedTempOff {grid-area:1/3;margin:0}
+:is(#printerTools,#jobPanel.workspace-column) :is(#bedPresets,#nozzlePresets) button {min-height:26px;padding:3px;flex:1 1 44px}
+:is(#jobPanel,#printerTools).workspace-column .reading-detail {cursor:default}
+@media(max-width:490px) {
+  :is(#printerTools,#jobPanel.workspace-column) #job[data-active=true] {padding-block:10px;gap:.38em .5em}
+  :is(#printerTools,#jobPanel.workspace-column) #job[data-active=true] .jobs-percent {font-size:1.8em}
+  :is(#printerTools,#jobPanel.workspace-column) #job[data-active=true] #jobActions {margin-top:3px}
+  :is(#printerTools,#jobPanel.workspace-column) #job[data-active=true] #jobActions button {padding-block:8px}
+}
+.sample-value {display:block;min-height:1.45em;text-align:center;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.plot-surface {position:relative}
+.plot-surface[data-point]::after {content:"";position:absolute;top:11px;bottom:26px;left:var(--point);border-left:1px dashed var(--muted);pointer-events:none}
+:is(#printerTools,#jobPanel.workspace-column) .service-panel :is(button,select) {border:1px solid var(--line);border-radius:5px;background:var(--panel);
+  color:var(--text);min-width:0;max-width:100%;padding:5px 8px;overflow-wrap:anywhere;white-space:normal}
+:is(#printerTools,#jobPanel.workspace-column) .service-panel button:enabled:hover {border-color:var(--blue)}
+:is(#printerTools,#jobPanel.workspace-column) .service-panel button:disabled {opacity:.55}
+#serviceDeck .heaters {display:grid;grid-template-columns:minmax(80px,21%) minmax(0,1fr);align-items:start;gap:8px}
+#serviceDeck #nozzlePresets {grid-column:1/-1;grid-row:2}
+#serviceDeck .nozzle-controls label {display:block}
+#serviceDeck .heaters strong small {display:block;color:var(--muted);font-weight:400;font-size:12px;margin-top:3px}
+#serviceDeck .heater-error {grid-column:1/-1;color:var(--warn);font-size:12px}
+#serviceDeck .heaters input[aria-invalid=true] {border-color:var(--warn)}
+#serviceDeck .nozzle-controls .heat-long {display:none}
+#serviceDeck .nozzle-controls .heat-short {display:inline}
+#serviceDeck [data-heat]:enabled {color:var(--blue);font-weight:600}
+#serviceDeck .heaters > strong {font-size:13px;overflow-wrap:anywhere}
+#serviceDeck #heatResult {grid-column:1/-1;color:var(--muted);font-size:12px}
+#serviceDeck #heatResult:empty {display:none}
+#monitor[data-workspace] .service-panel .manual-heading {display:none}
+#jobPanel.jobs-card .workspace-toggle,.reading-detail,#serviceDeck {display:none}
+:is(#printerTools,#jobPanel.workspace-column) > #nativePage {display:block;font-size:1em;font-weight:600;text-decoration:none;padding:11px 3px}
+:is(#printerTools,#jobPanel.workspace-column) > #nativePage:hover {text-decoration:underline}
+:is(#printerTools,#jobPanel.workspace-column) > #nativePage::before {margin-right:.72em}
+:root[data-monitor-layout="camera"] :is(#printerTools,#jobPanel.workspace-column) #printerDetails:not([open]) summary {padding-bottom:13px}
+:root[data-monitor-layout="camera"] :is(#printerTools,#jobPanel.workspace-column) #printerDetails .detail-groups {padding-inline:0}
 @media(min-width:821px) {
   :root[data-monitor-layout="camera"] #printerTools {position:sticky;top:min(8px,calc(100vh - var(--rail-height,0px) - 8px))}
 }
@@ -1036,25 +1182,32 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
   :root[data-monitor-layout="camera"] #monitor {grid-template-columns:minmax(0,1fr)}
   #monitor #jobPanel:not(.jobs-card),:root[data-monitor-layout="camera"] #monitor .monitor-main {display:contents}
   :root[data-monitor-layout="camera"] #monitor {position:relative}
-  #monitor #jobPanel:not(.jobs-card) #camera,#monitor #jobPanel:not(.jobs-card) #cameraOpen {order:-6}
-  :root[data-monitor-layout="camera"] #printerTools {order:-5}
-  #jobPanel:not(.jobs-card) #cameraImage {max-height:55vh}
+  #monitor :is(#jobPanel,#printerTools).workspace-column :is(#camera,#cameraBar,#cameraOpen) {order:-6}
+  :root[data-monitor-layout="camera"] #printerTools {display:contents}
+  :is(#printerTools,#jobPanel.workspace-column) #job {order:-9}
+  :is(#printerTools,#jobPanel.workspace-column) #materials {order:-8}
+  :is(#jobPanel,#printerTools).workspace-column #readingsPanel {order:-4}
+  :is(#jobPanel,#printerTools).workspace-column #temperaturesPanel {order:-3}
+  :is(#printerTools,#jobPanel.workspace-column) :is(#printerDetails,#nativePage) {order:3}
+  :is(#jobPanel,#printerTools).workspace-column #cameraImage {max-height:55vh}
   :root[data-monitor-layout="camera"] .view-tabs button {font-size:13px;padding:8px}
   :root[data-monitor-layout="camera"] #devicePicker {font-size:13px}
 }
 @media(max-width:490px) {
-  :root[data-monitor-layout="camera"] #printerTools {padding:12px}
-  #printerTools #job {--preview:58px}
-  #printerTools #job .jobs-file {font-size:1.18em}
-  #printerTools #job .jobs-printer-heading {padding-left:calc(var(--preview) + 1.18em)}
-  #printerTools #readingsPanel .readout {gap:.4em}
-  #printerTools #job #remaining {font-size:1.18em}
-  #printerTools #readingsPanel dt {max-width:43%}
-  #printerTools #jobActions button {font-size:.95em}
+  :root[data-monitor-layout="camera"] {--inset:11px}
+  :is(#printerTools,#jobPanel.workspace-column) #job {--preview:42px}
+  :is(#jobPanel,#printerTools).workspace-column #nozzleCards button {padding:5px;font-size:12px}
+  :root[data-monitor-layout="camera"] #monitor .slot {display:flex;flex-direction:column;padding:6px;align-items:start}
+  :root[data-monitor-layout="camera"] #monitor .slot[data-icon]::before {right:3px;top:4px;width:10px;height:10px}
+  :is(#printerTools,#jobPanel.workspace-column) #job .jobs-file {font-size:1.18em}
+  :is(#jobPanel,#printerTools).workspace-column #readingsPanel .readout {gap:.4em}
+  :is(#printerTools,#jobPanel.workspace-column) #job #remaining {font-size:1.18em}
+  :is(#jobPanel,#printerTools).workspace-column #readingsPanel dt {max-width:43%}
+  :is(#printerTools,#jobPanel.workspace-column) #jobActions button {font-size:.95em}
   :root[data-monitor-layout="camera"] #monitor summary.panel-title {flex-wrap:wrap;font-size:14px;gap:6px}
   :root[data-monitor-layout="camera"] .view-tabs {flex-wrap:wrap}
-  #printerTools .connection-footer {max-width:35%}
-  #printerTools .foldable-title {white-space:normal}
+  :is(#jobPanel,#printerTools).workspace-column .connection-footer {max-width:35%}
+  :is(#printerTools,#jobPanel.workspace-column) .foldable-title {white-space:normal}
 }
 /* Lucide: Thermometer, Heater, Fan, Gauge, Box
 ISC License
@@ -1097,11 +1250,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
-#printerTools #singleNozzle,.fleet-readings [data-nozzle] {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M14%204v10.54a4%204%200%201%201-4%200V4a2%202%200%200%201%204%200Z%22%2F%3E%3C%2Fsvg%3E")}
-#printerTools #bedReading,.fleet-readings [data-bed] {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M11%208c2-3-2-3%200-6%22%2F%3E%3Cpath%20d%3D%22M15.5%208c2-3-2-3%200-6%22%2F%3E%3Cpath%20d%3D%22M6%2010h.01%22%2F%3E%3Cpath%20d%3D%22M6%2014h.01%22%2F%3E%3Cpath%20d%3D%22M10%2016v-4%22%2F%3E%3Cpath%20d%3D%22M14%2016v-4%22%2F%3E%3Cpath%20d%3D%22M18%2016v-4%22%2F%3E%3Cpath%20d%3D%22M20%206a2%202%200%200%201%202%202v10a2%202%200%200%201-2%202H4a2%202%200%200%201-2-2V8a2%202%200%200%201%202-2h3%22%2F%3E%3Cpath%20d%3D%22M5%2020v2%22%2F%3E%3Cpath%20d%3D%22M19%2020v2%22%2F%3E%3C%2Fsvg%3E")}
-#printerTools #fanReading {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M10.827%2016.379a6.082%206.082%200%200%201-8.618-7.002l5.412%201.45a6.082%206.082%200%200%201%207.002-8.618l-1.45%205.412a6.082%206.082%200%200%201%208.618%207.002l-5.412-1.45a6.082%206.082%200%200%201-7.002%208.618l1.45-5.412Z%22%2F%3E%3Cpath%20d%3D%22M12%2012v.01%22%2F%3E%3C%2Fsvg%3E")}
-#printerTools #speedReading,.fleet-readings [data-speed] {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m12%2014%204-4%22%2F%3E%3Cpath%20d%3D%22M3.34%2019a10%2010%200%201%201%2017.32%200%22%2F%3E%3C%2Fsvg%3E")}
-#printerTools #chamberReading {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M21%208a2%202%200%200%200-1-1.73l-7-4a2%202%200%200%200-2%200l-7%204A2%202%200%200%200%203%208v8a2%202%200%200%200%201%201.73l7%204a2%202%200%200%200%202%200l7-4A2%202%200%200%200%2021%2016Z%22%2F%3E%3Cpath%20d%3D%22m3.3%207%208.7%205%208.7-5%22%2F%3E%3Cpath%20d%3D%22M12%2022V12%22%2F%3E%3C%2Fsvg%3E")}
+:is(#jobPanel,#printerTools).workspace-column #singleNozzle,#serviceDeck .nozzle-label {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M8%203h8v5H8zM5%208h14v6H5zM7%2014l4%205h2l4-5M12%2019v2%22/%3E%3C/svg%3E")}
+:is(#jobPanel,#printerTools).workspace-column #bedReading,#serviceDeck .bed-label {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%2013h14l3%205H2zM5%2021h14M7%2010c2-3-2-4%200-7m5%207c2-3-2-4%200-7m5%207c2-3-2-4%200-7%22/%3E%3C/svg%3E")}
+.fleet-readings [data-nozzle] {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M14%204v10.54a4%204%200%201%201-4%200V4a2%202%200%200%201%204%200Z%22%2F%3E%3C%2Fsvg%3E")}
+.fleet-readings [data-bed] {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M11%208c2-3-2-3%200-6%22%2F%3E%3Cpath%20d%3D%22M15.5%208c2-3-2-3%200-6%22%2F%3E%3Cpath%20d%3D%22M6%2010h.01%22%2F%3E%3Cpath%20d%3D%22M6%2014h.01%22%2F%3E%3Cpath%20d%3D%22M10%2016v-4%22%2F%3E%3Cpath%20d%3D%22M14%2016v-4%22%2F%3E%3Cpath%20d%3D%22M18%2016v-4%22%2F%3E%3Cpath%20d%3D%22M20%206a2%202%200%200%201%202%202v10a2%202%200%200%201-2%202H4a2%202%200%200%201-2-2V8a2%202%200%200%201%202-2h3%22%2F%3E%3Cpath%20d%3D%22M5%2020v2%22%2F%3E%3Cpath%20d%3D%22M19%2020v2%22%2F%3E%3C%2Fsvg%3E")}
+:is(#jobPanel,#printerTools).workspace-column #fanReading {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M10.827%2016.379a6.082%206.082%200%200%201-8.618-7.002l5.412%201.45a6.082%206.082%200%200%201%207.002-8.618l-1.45%205.412a6.082%206.082%200%200%201%208.618%207.002l-5.412-1.45a6.082%206.082%200%200%201-7.002%208.618l1.45-5.412Z%22%2F%3E%3Cpath%20d%3D%22M12%2012v.01%22%2F%3E%3C%2Fsvg%3E")}
+:is(#jobPanel,#printerTools).workspace-column #speedReading,.fleet-readings [data-speed] {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m12%2014%204-4%22%2F%3E%3Cpath%20d%3D%22M3.34%2019a10%2010%200%201%201%2017.32%200%22%2F%3E%3C%2Fsvg%3E")}
+:is(#jobPanel,#printerTools).workspace-column #chamberReading {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M21%208a2%202%200%200%200-1-1.73l-7-4a2%202%200%200%200-2%200l-7%204A2%202%200%200%200%203%208v8a2%202%200%200%200%201%201.73l7%204a2%202%200%200%200%202%200l7-4A2%202%200%200%200%2021%2016Z%22%2F%3E%3Cpath%20d%3D%22m3.3%207%208.7%205%208.7-5%22%2F%3E%3Cpath%20d%3D%22M12%2022V12%22%2F%3E%3C%2Fsvg%3E")}
 /* Shared modern layout. Use the same DOM and event handlers in both layouts. */
 :root[data-monitor-layout="camera"] #jobs {gap:var(--gap);padding-top:0;--pad:14px}
 :root[data-monitor-layout="camera"] #jobs .fleet-toolbar {gap:10px;align-items:center}
@@ -1269,6 +1424,73 @@ SOFTWARE.
 #deviceNotice, #errorNotice {margin:0;padding:8px 12px;border:1px solid var(--line);border-radius:8px;
   background:var(--panel);color:var(--warn);overflow-wrap:anywhere;font-size:14px}
 #deviceNotice[data-transfer] {color:var(--blue)}
+#deviceNotice[data-warning] {display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;
+  margin-bottom:var(--gap);padding:9px 12px;border-left:3px solid var(--warn);background:color-mix(in srgb,var(--warn) 7%,var(--panel))}
+#deviceNotice[data-warning] span {color:var(--text);font-size:.94em}
+#deviceNotice[data-warning] button {color:var(--warn);border:0;background:none;text-decoration:underline;padding:4px;margin-left:auto}
+#cameraMode {flex:1 1 100%;min-width:0;font:inherit}
+#cameraBar {display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;min-width:0;
+  border-radius:var(--curve);background:var(--panel);border:1px solid var(--line);padding:4px 10px 4px 0}
+#cameraBar #cameraOpen {border:0;background:none}
+#cameraHint {color:var(--muted);font-size:.92em;overflow-wrap:anywhere;flex:1 1 120px}
+#cameraWatch {color:var(--blue);background:none;border:0;margin-left:auto;font-weight:600}
+:is(#jobPanel,#printerTools.workspace-column):has(#camera:not([hidden])) #cameraBar {display:none}
+:is(#printerTools,#jobPanel.workspace-column) #operation {grid-column:1/-1;font-size:1.04em;font-weight:600;overflow-wrap:anywhere;
+  padding:.68em .8em;border-radius:6px;background:var(--bg);line-height:1.45;font-variant-numeric:tabular-nums}
+:is(#printerTools,#jobPanel.workspace-column) #operation[data-busy] {border-left:3px solid var(--blue);background:color-mix(in srgb,var(--blue) 9%,var(--panel))}
+:is(#printerTools,#jobPanel.workspace-column) #job[data-active=false]:has(#operation:not([hidden])) :is(.jobs-file,.jobs-last) {display:none}
+#monitor:is([data-phase=calibration],[data-phase=motion],[data-phase=busy]) :is(#printerTools,#jobPanel.workspace-column) #job[data-active=false] .jobs-file {display:none}
+#monitor:is([data-phase=calibration],[data-phase=motion]) :is(#printerTools,#jobPanel.workspace-column) #job .connection {font-size:1.15em;color:var(--blue);font-weight:600}
+#homeAdvice {margin:0;padding:8px 10px;border-left:3px solid var(--warn);border-radius:4px;
+  background:color-mix(in srgb,var(--warn) 8%,var(--panel));line-height:1.45;overflow-wrap:anywhere}
+#homeAdvice:empty {display:none}
+#bedSetButton svg {display:none}
+:root[data-monitor-layout="camera"] #manualPanel .manual-group {min-width:0;align-content:start}
+:root[data-monitor-layout="camera"] #manualPanel .jog-pad {width:min(100%,165px)}
+:root[data-monitor-layout="camera"] #manualPanel .jog-pad button:enabled {background:color-mix(in srgb,var(--blue) 23%,var(--bg));color:var(--text)}
+:root[data-monitor-layout="camera"] #manualPanel .jog-pad button:enabled:hover {background:var(--action);color:var(--on-action)}
+:root[data-monitor-layout="camera"] #manualPanel .axis-toolbar button[data-manual="home"]:enabled {background:var(--bg);color:var(--text)}
+:root[data-monitor-layout="camera"] #manualPanel[data-home-needed] .axis-toolbar button[data-manual="home"]:enabled {background:var(--action);color:var(--on-action)}
+:root[data-monitor-layout="camera"] #manualPanel .axis-toolbar button[data-manual="home"]:hover:enabled {border-color:var(--blue)}
+:root[data-monitor-layout="camera"] #monitor #manualPanel .manual-summary {margin-left:auto}
+:root[data-monitor-layout="camera"] #serviceDeck {display:grid;gap:var(--gap);order:1;min-width:0;align-items:start}
+#serviceDeck #manualPanel {order:0!important}
+#monitor[data-workspace] .service-panel .manual-group {padding:10px 12px 12px}
+#monitor[data-workspace] .calibration-row {grid-template-columns:minmax(0,1fr)}
+#monitor[data-workspace] .timer-row {grid-template-columns:minmax(0,1fr) auto}
+#monitor[data-workspace] .timer-row label {display:block;font-size:0}
+#monitor[data-workspace] .timer-row select {font-size:13px;width:100%}
+#monitor[data-workspace] .service-panel .panel-title {list-style:none}
+#monitor[data-workspace] .service-panel summary::before {content:"";border:solid var(--muted);border-width:0 1.5px 1.5px 0}
+#monitor[data-workspace] .service-panel small {margin-left:auto;color:var(--muted);font-size:12px;font-weight:400;overflow-wrap:anywhere}
+#monitor[data-workspace] .service-panel small:empty {display:none}
+#monitor[data-workspace] .service-panel .section-icon {margin:0}
+#monitor[data-workspace] .service-panel summary:has(small:not(:empty))::before {margin-left:0}
+/* Modern workspace. The left column can grow without resizing the controls. */
+:is(#jobPanel,#printerTools).workspace-column #readingsPanel {padding-inline:var(--inset)}
+:is(#jobPanel,#printerTools).workspace-column .bed-value {display:inline-flex;align-items:baseline;gap:4px}
+:is(#jobPanel,#printerTools).workspace-column .reading-detail .chart {height:clamp(150px,21vh,235px)}
+:is(#jobPanel,#printerTools).workspace-column #files {height:var(--list-height,auto);overflow-y:auto;align-content:start;scrollbar-gutter:stable}
+:is(#jobPanel,#printerTools).workspace-column #files:empty {height:auto}
+:is(#jobPanel,#printerTools).workspace-column .workspace-toggle {display:inline-grid;place-items:center;flex:none;border:0;background:transparent;
+  padding:0;width:24px;height:24px;color:var(--muted);font:18px/1 "Segoe UI Symbol",sans-serif}
+.workspace-toggle,#cameraFold {display:none}
+:is(#jobPanel,#printerTools).workspace-column :is(.workspace-toggle,#cameraFold) svg {display:block;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+:is(#jobPanel,#printerTools).workspace-column .workspace-toggle:hover {color:var(--blue)}
+:is(#jobPanel,#printerTools).workspace-column #cameraFold {display:block;position:absolute;z-index:2;right:50%;top:18px;padding:4px 10px;
+  background:#111921db;color:white;border:1px solid #ffffff38;border-radius:6px}
+:is(#jobPanel,#printerTools).workspace-column #camera[data-folded] {height:54px}
+:is(#jobPanel,#printerTools).workspace-column #camera[data-folded] .jobs-media-frame {visibility:hidden}
+:is(#jobPanel,#printerTools).workspace-column #camera[data-folded] :is(#cameraOpen,#cameraFold) {top:9px}
+:is(#jobPanel,#printerTools).workspace-column #camera[data-folded] #cameraFold {right:10px}
+@media(max-width:490px) {
+  #serviceDeck .heaters {grid-template-columns:minmax(0,1fr);gap:5px}
+  #serviceDeck .heaters > strong {grid-template-columns:16px 1fr auto}
+  #serviceDeck .heaters > strong small {grid-column:3;margin:0}
+  :is(#jobPanel,#printerTools).workspace-column #cameraFold {right:42%}
+  :is(#jobPanel,#printerTools).workspace-column #readingsPanel .panel-title {gap:3px;padding-left:0}
+  :is(#jobPanel,#printerTools).workspace-column .connection-footer:has(#readingsRange:not([hidden])) .connection-meta {display:none}
+}
 #quickLight[aria-pressed=true] {color:var(--warn)}
 #historyControlsMore {display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 #historyControlsMore select, #historyControlsMore input {min-width:0;max-width:100%;width:auto;
@@ -1288,6 +1510,93 @@ SOFTWARE.
 #settingsHistory .caption,#settingsMonitor .caption,#settingsAppearance .caption {grid-column:1/-1;overflow-wrap:anywhere}
 #notifyForm label {display:flex;gap:9px;align-items:center}
 #notifyForm input {width:auto;accent-color:var(--blue)}
+/* Custom monitor columns use the same live controls and capability flags. */
+#monitor[data-workspace] .workspace-column > [data-block] {order:var(--block-order)!important}
+#monitor[data-workspace] [data-omitted]:not(#job),
+#monitor[data-workspace][data-phase=ready] #job[data-omitted][data-active=false]:not(:has(#monitorIssue:not([hidden]),#monitorClear:not([hidden]),#operation:not([hidden]))) {display:none!important}
+#monitor[data-workspace] #serviceDeck:has(#manualPanel[hidden]) {display:none!important}
+#monitor[data-workspace] #readingsPanel .readouts {gap:0}
+#monitor[data-workspace] #readingsPanel .chart-legend {gap:4px 8px}
+#monitor[data-workspace] #readingsPanel .chart-legend span {font-size:11px}
+#monitor[data-workspace] #readingsPanel .reading-detail .chart {height:155px}
+#monitor[data-workspace] .workspace-column {container-type:inline-size}
+#monitor[data-workspace] .workspace-column > #job[data-omitted],
+#monitor[data-workspace]:is([data-phase=error],[data-phase=offline]) .workspace-column > #job {order:-10!important}
+#monitor[data-workspace] #search {flex:1 1 124px;max-width:245px;min-width:0}
+#monitor[data-workspace][data-single]:not([data-focus]) .workspace-column[data-empty] {display:none!important}
+:root[data-monitor-layout="camera"] #monitor[data-workspace][data-single]:not([data-focus]) {grid-template-columns:minmax(0,1fr)}
+@media(max-width:820px) {
+  :root[data-monitor-layout="camera"] #monitor[data-workspace] .workspace-column .monitor-main {display:grid}
+}
+@media(min-width:821px) {
+  :root[data-monitor-layout="camera"] #monitor[data-workspace] {grid-template-columns:clamp(394px,calc(var(--left-share) - var(--gap)/2),calc(100% - 394px - var(--gap))) minmax(0,1fr)}
+  #monitor[data-workspace] .workspace-column:has(#files-section[open]) {position:static}
+}
+@container (min-width:620px) {
+  #monitor[data-workspace] .workspace-column #job[data-active=true] {grid-template-columns:1fr 1fr minmax(175px,30%);gap:6px 12px}
+  #monitor[data-workspace] .workspace-column #job[data-active=true] #jobActions {grid-area:3/3/7/4;align-self:stretch;align-items:center;margin:0}
+  #monitor[data-workspace] .workspace-column #job[data-active=true] progress {grid-column:1/3}
+  #monitor[data-workspace] .workspace-column #job[data-active=true] .jobs-percent {font-size:1.75em}
+  #monitor[data-workspace] .workspace-column #job[data-active=true] #remaining {display:flex;align-items:center;justify-content:end;gap:6px;font-size:1.1em}
+  #monitor[data-workspace] .workspace-column #job[data-active=true] #remaining small {margin:0}
+}
+:root[data-monitor-layout="camera"] #monitor[data-focus] {grid-template-columns:minmax(0,1fr)}
+#monitor[data-focus] :is(#printerTools,#jobPanel.workspace-column) {display:contents}
+#monitor[data-focus] .workspace-column > [data-block]:not(#job):not(.monitor-main):not(#readingsPanel),
+#monitor[data-focus="files-section"] #readingsPanel,#monitor[data-focus="readingsPanel"] .monitor-main {display:none!important}
+#monitor[data-focus] .workspace-column > #job[data-block] {order:-10!important}
+#monitor[data-focus] #readingsPanel .reading-detail .chart {height:clamp(220px,38vh,450px)}
+@media(max-width:820px) {
+  #monitor[data-workspace] .workspace-column > #job[data-block] {order:-10!important}
+}
+#editWorkspace svg,#workspaceEditor svg {display:block;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+#workspaceEditor {width:min(930px,96vw);max-width:96vw;max-height:92vh;overflow:hidden}
+#workspaceEditor[open] {display:flex;flex-direction:column}
+.workspace-head,.workspace-actions,.workspace-split {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.workspace-head,.workspace-actions {padding:14px 18px}
+.workspace-head {border-bottom:1px solid var(--line);justify-content:space-between}
+#workspaceEditor h2 {margin:0;font-size:1.15em}
+#workspacePrinter {color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.workspace-content {overflow:auto;padding:14px 18px;background:var(--bg)}
+.workspace-split {flex-wrap:nowrap;margin-bottom:12px;font-variant-numeric:tabular-nums}
+.workspace-split {position:relative;justify-content:space-between}
+#workspaceWidth {position:absolute;left:31%;width:38%;margin:0;min-width:0;cursor:ew-resize;accent-color:var(--blue);padding:0}
+#workspaceLists {position:relative;display:grid;grid-template-columns:calc(var(--split) - 6px) minmax(0,1fr);gap:12px}
+#workspaceDivider {position:absolute;top:0;bottom:0;left:var(--split);width:12px;transform:translateX(-50%);cursor:ew-resize;touch-action:none}
+#workspaceDivider::after {content:"";position:absolute;left:5px;width:2px;top:38%;bottom:38%;background:var(--muted);border-radius:3px}
+#workspaceDivider:hover::after,#workspaceDivider:active::after {top:0;bottom:0;background:var(--blue)}
+#workspaceLists > div {padding:6px;min-height:75px;border:1px dashed var(--line);border-radius:8px;container-type:inline-size}
+.layout-row {display:flex;align-items:center;justify-content:space-between;gap:5px;padding:8px;border:1px solid var(--line);background:var(--panel);border-radius:6px}
+.layout-row + .layout-row {margin-top:6px}
+.layout-row strong {display:flex;align-items:center;flex:1;min-width:0;overflow-wrap:anywhere;font-weight:600;user-select:none;cursor:grab}
+.layout-row strong::before {content:"";flex:none;width:10px;height:16px;margin-right:8px;background:radial-gradient(circle,var(--muted) 1px,transparent 1.4px) 0 0/5px 5px}
+.layout-row > div {display:flex;align-items:center;gap:2px;flex-wrap:wrap}
+#workspaceEditor .layout-row button {padding:5px;border:0;background:transparent;color:var(--muted);border-radius:4px}
+#workspaceEditor .layout-row button:hover:enabled {background:var(--bg);color:var(--text)}
+#workspaceEditor .layout-row button[aria-pressed=true] {color:var(--blue)}
+.layout-row[data-muted] strong {color:var(--muted);text-decoration:line-through}
+.layout-row.moving {opacity:.45}
+.layout-row.insert-before {box-shadow:0 -3px var(--blue)}
+#workspaceLists .insert-last {box-shadow:inset 0 -3px var(--blue)}
+.workspace-actions {border-top:1px solid var(--line);justify-content:end}
+#workspaceReset {margin-right:auto}
+#workspaceSave {background:var(--blue);color:var(--bg)}
+#workspaceEditor .caption {margin:12px 0 0}
+#workspaceError {color:var(--danger)}
+@container(max-width:310px) {
+  .layout-row {align-items:stretch;flex-direction:column}
+  .layout-row > div {justify-content:end}
+}
+@media(max-width:540px) {
+  .workspace-content,.workspace-head,.workspace-actions {padding:10px}
+  #workspaceLists {grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+  #workspaceDivider {display:none}
+  #workspaceEditor .layout-row button {padding:3px}
+  #workspaceEditor .layout-row button svg {width:15px;height:15px}
+  #workspaceLists > div,.layout-row {padding:4px}
+  .layout-row strong {font-size:12px}
+}
+
 .temp-trigger {display:inline-flex;align-items:baseline;gap:4px;padding:1px 4px;margin-inline:-4px;border:1px solid transparent;border-radius:6px;background:none;color:inherit;font:inherit;cursor:pointer}
 .temp-trigger:enabled {border-bottom:1px dashed color-mix(in srgb,var(--muted) 55%,transparent);border-radius:4px 4px 0 0}
 .temp-trigger:enabled:hover,.temp-trigger:enabled:focus-visible {border-color:var(--line);border-bottom-color:var(--blue);border-radius:6px;background:var(--bg)}
@@ -1312,7 +1621,7 @@ SOFTWARE.
 <main>
   <nav class="tabs" aria-label="{{t:Device navigation}}">
     <div class="view-tabs"><button id="monitorTab" data-icon="monitor">{{t:Monitor}}</button><button id="fleetToggle" data-icon="fleet">{{t:All printers}}</button><button id="historyTab" data-icon="history">{{t:History}}</button>
-    </div><div class="view-actions"><span id="singlePrinterName"></span><select id="devicePicker" aria-label="{{t:Open printer}}" hidden></select><button id="notificationsButton" data-icon="bell" title="{{t:Notifications}}">{{t:Notifications}}</button><button id="settingsButton" data-icon="settings" title="{{t:Settings}}" aria-haspopup="dialog">{{t:Settings}}</button>
+    </div><div class="view-actions"><span id="singlePrinterName"></span><select id="devicePicker" aria-label="{{t:Open printer}}" hidden></select><button id="notificationsButton" data-icon="bell" title="{{t:Notifications}}">{{t:Notifications}}</button><button id="editWorkspace" hidden type="button" aria-haspopup="dialog" title="{{t:Customize monitor}}" aria-label="{{t:Customize monitor}}"></button><button id="settingsButton" data-icon="settings" title="{{t:Settings}}" aria-haspopup="dialog">{{t:Settings}}</button>
   </div></nav>
   <p class="caption" id="placementNotice" role="status" hidden></p>
   <p id="deviceNotice" role="status" hidden></p>
@@ -1378,6 +1687,10 @@ SOFTWARE.
     <div class="tool-body">
       <h2 id="cameraSettingsTitle">{{t:Camera}}</h2>
       <form class="camera-form" id="cameraForm">
+        <select id="cameraMode" aria-label="{{t:Camera}}" hidden>
+          <option value="auto">{{t:Printer camera · Auto}}</option>
+          <option value="custom">{{t:Other source}}</option>
+        </select>
         <label for="cameraUrl">{{t:MJPEG stream URL (HTTP or HTTPS)}}</label>
         <input id="cameraUrl" type="url" maxlength="2048" placeholder="http://…" autocomplete="off">
         <button id="cameraStart" type="submit" data-icon="play">{{t:Connect}}</button>
@@ -1390,10 +1703,26 @@ SOFTWARE.
       <div class="row"><button id="cameraSettingsClose" type="button">{{t:Close}}</button></div>
     </div>
   </dialog>
+  <dialog class="settings" id="workspaceEditor" aria-labelledby="workspaceTitle">
+    <div class="workspace-head"><h2 id="workspaceTitle">{{t:Customize monitor}}</h2><span id="workspacePrinter"></span></div>
+    <div class="workspace-content">
+      <div class="workspace-split"><output id="leftShare"></output><input type="range" min="32" max="68" step="1" id="workspaceWidth" aria-label="{{t:Column width}}"><output id="rightShare"></output></div>
+      <div id="workspaceLists"><div id="workspaceLeft"></div><div id="workspaceRight"></div><span id="workspaceDivider" aria-hidden="true"></span></div>
+      <p class="caption">{{t:Print controls and alerts stay visible.}}</p>
+      <p id="workspaceError" role="alert" hidden></p>
+    </div>
+    <div class="workspace-actions"><button type="button" id="workspaceReset">{{t:Reset appearance}}</button>
+      <button type="button" id="workspaceCancel">{{t:Cancel}}</button><button type="button" class="primary" id="workspaceSave">{{t:Save}}</button>
+    </div>
+  </dialog>
   <div class="dashboard" id="monitor">
     <section class="jobs-card" id="jobPanel" aria-labelledby="job-title">
       <div id="job" data-active="false">
 ''' + MONITOR_JOB_CONTENT + r'''      </div>
+      <div id="cameraBar" hidden>
+        <span id="cameraHint"></span>
+        <button type="button" id="cameraWatch" data-icon="play" hidden>{{t:Watch}}</button>
+      </div>
       <figure class="jobs-camera" id="camera" hidden>
         <div class="jobs-media-frame">
           <img id="cameraImage" data-stream alt="{{t:Printer camera feed}}" referrerpolicy="no-referrer" hidden>
@@ -1416,6 +1745,7 @@ SOFTWARE.
           <span class="foldable-meta foldable-meta-wide" id="readingsSummary">{{t:Waiting for readings}}</span>
           <span class="foldable-meta foldable-meta-compact" id="readingsSummaryCompact">{{t:Waiting for readings}}</span>
         </summary>
+        <div id="nozzleCards" role="group" aria-label="{{t:Chart nozzle}}" hidden></div>
         <dl class="readouts">
           <div class="readout" id="singleNozzle"><dt id="nozzleLabel">{{t:Nozzle}}</dt><dd>
             <button type="button" class="reading-trend-button" aria-labelledby="chart-title nozzleLabel" aria-controls="temperaturesPanel" aria-expanded="false" title="{{t:Temperatures}}"><canvas class="reading-trend" id="nozzleTrend" width="300" height="52" aria-hidden="true"></canvas></button>
@@ -1423,10 +1753,10 @@ SOFTWARE.
           </dd></div>
           <div class="readout" id="bedReading"><dt id="bedLabel">{{t:Bed}}</dt><dd>
             <button type="button" class="reading-trend-button" aria-labelledby="chart-title bedLabel" aria-controls="temperaturesPanel" aria-expanded="false" title="{{t:Temperatures}}"><canvas class="reading-trend" id="bedTrend" width="300" height="52" aria-hidden="true"></canvas></button>
-            <button type="button" class="temp-trigger" id="bedSetButton" aria-haspopup="dialog" title="{{t:Set bed temperature}}" disabled><strong id="bed">—</strong> <span class="muted" id="bedTarget"></span></button>
+            <button type="button" class="temp-trigger" id="bedSetButton" aria-haspopup="dialog" title="{{t:Set bed temperature}}" disabled><strong id="bed">—</strong> <span class="muted" id="bedTarget"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l5-1 12-12-4-4L5 15zM14 6l4 4"/></svg></button>
           </dd></div>
 
-          <div class="readout" id="chamberReading" hidden><dt>{{t:Chamber}}</dt><dd id="chamber"></dd></div>
+          <div class="readout" id="chamberReading" hidden><dt>{{t:Chamber}}</dt><dd><span id="chamber"></span></dd></div>
           <div class="readout" id="fanReading" hidden><dt>{{t:Part Cooling Fan}}</dt><dd><strong id="fan"></strong></dd></div>
           <div class="readout" id="speedReading" hidden><dt>{{t:Print Speed}}</dt><dd><strong id="speed"></strong></dd></div>
         </dl>
@@ -1488,6 +1818,7 @@ SOFTWARE.
         <summary class="panel-title"><svg class="section-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h6m4 0h6 M4 17h10m4 0h2 M10 4h4v6h-4z M14 14h4v6h-4z"/></svg>{{t:Manual control}}<span class="manual-summary" role="status" aria-live="polite" aria-atomic="true"><span id="manualActivity"></span><span id="manualHomeNotice"></span></span></summary>
         <div class="tool-body manual-body" id="manualBody">
           <div class="manual-notices">
+            <p id="homeAdvice" role="status"></p>
             <button data-group="clear" data-manual="clear" hidden><span class="mc-icon mc-clear" aria-hidden="true"></span>{{t:Clear error}}</button>
           </div>
           <section class="manual-group" data-group="motion" aria-label="{{t:Axes}}" hidden>
@@ -1886,8 +2217,7 @@ function applyDisplayStyles() {
   root.dataset.theme = resolvedTheme(display.theme, navigator.userAgent, systemTheme.matches);
   root.dataset.monitorLayout = display.monitorLayout;
   root.dataset.cardSize = display.cardSize;
-  el('temperaturesPanel').hidden = !display.monitorChart;
-  for (const button of document.querySelectorAll('.reading-trend-button')) button.hidden = !display.monitorChart;
+  el('temperaturesPanel').hidden = display.monitorLayout === 'camera' || !display.monitorChart;
 }
 applyDisplayStyles();
 let pageSize = 12;
@@ -1924,7 +2254,7 @@ async function postLocal(route, url = endpoint('/' + route), payload, timeout = 
   const response = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json','X-FlashForge-Tab-Action':route},
     body: payload === undefined ? undefined : JSON.stringify(payload), signal:AbortSignal.timeout(timeout)});
   const result = await response.json();
-  if (!response.ok) throw Object.assign(Error(result.error || t("Request failed.")), {code:result.code});
+  if (!response.ok) throw Object.assign(Error(result.error || t("Request failed.")), {code:result.code, outcome:result.outcome});
   return result;
 }
 async function diagnose(host) {
@@ -1935,7 +2265,7 @@ async function diagnose(host) {
     url.searchParams?.set('capabilities','1');
     const data = await postLocal('diagnostics', url);
     if (!current()) return;
-    showInfo(t("Device capabilities"), ['FlashForge Device Tab 1.18.0' + (data.orca ? ' · OrcaSlicer ' + data.orca : ''),
+    showInfo(t("Device capabilities"), ['FlashForge Device Tab 1.19.0' + (data.orca ? ' · OrcaSlicer ' + data.orca : ''),
       [data.model,data.firmware].filter(Boolean).join(' · '),
       t("Transport: {transport}", {transport:data.transport}), t("Status: received"),
       t("Authenticated readings: {availability}", {availability:data.authenticated ? t("available") : t("unavailable")}),
@@ -1971,9 +2301,19 @@ function showSlots(slots, editor) {
   el('slots').replaceChildren(...(slots || []).map(slot => {
     const editable = editor && Object.hasOwn(slot, 'present');
     const box = document.createElement(editable ? 'button' : 'div'), reel = document.createElement('span'), text = document.createElement('span');
-    box.className = 'slot' + (slot.active ? ' active' : '');
+    box.className = 'slot' + (slot.active && slot.present !== false ? ' active' : '');
+    box.classList.toggle('empty', slot.present === false);
     const slotId = creatorMaterials ? String(slot.id) : 'A' + slot.id;
-    box.textContent = creatorMaterials ? t("Slot {number}", {number:slot.id}) : slotId;
+    const number = document.createElement('span');
+    number.textContent = creatorMaterials ? t("Slot {number}", {number:slot.id}) : slotId;
+    if (slot.active && slot.present !== false) {
+      const check = document.createElement('b');
+      check.className = 'slot-check';
+      check.setAttribute('aria-hidden','true');
+      check.textContent = ' ✓';
+      number.append(check);
+    }
+    box.append(number);
     reel.className = 'spool';
     reel.style.display = 'block';
     reel.style.setProperty('--spool', slot.present === false ? '#818681' : slot.color || '#889088');
@@ -2046,7 +2386,7 @@ function updateLight(light) {
   quick.setAttribute('aria-pressed',String(lightState === true));
 }
 let bedDialogHost = '', bedDialogSerial = '';
-function openBedDialog() {
+function openBedDialog(inline = false) {
   const age = typeof readingAge === 'function' ? readingAge(lastObservation) : null;
   if (!lastBedControl || !statusAvailable || (age != null && age > maxReadingAge)) return;
   const current = fleetPrinters.find(item => item.current);
@@ -2062,12 +2402,13 @@ function openBedDialog() {
   input.max = String(maxTemp);
   input.value = Number.isFinite(lastBedTarget) && lastBedTarget >= minTemp ? String(Math.min(maxTemp, Math.round(lastBedTarget))) : String(Math.min(60, maxTemp));
   const presets = el('bedPresets');
-  presets.replaceChildren(...[45, 60, 80, 100, 110].filter(temp => temp <= maxTemp).map(temp => {
+  presets.replaceChildren(...[45, 60, 80, 100, 110].filter(temp => temp >= minTemp && temp <= maxTemp).map(temp => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = temp + ' °C';
+    btn.value = String(temp);
     btn.disabled = !lastBedControl.canHeat;
-    btn.onclick = () => { input.value = String(temp); };
+    btn.onclick = () => { input.value = String(temp); if (inline) updateBedButton(); };
     return btn;
   }));
   input.disabled = !lastBedControl.canHeat;
@@ -2077,7 +2418,7 @@ function openBedDialog() {
     : lastBedControl.reason === 'error' ? t("Clear the printer error before heating the bed.")
     : (lastBedControl.reason === 'no_http' || lastBedControl.reason === 'conflict') ? t("Check the printer status before heating the bed.")
     : t("Printer must be idle to change the bed temperature.");
-  el('bedTempDialog').showModal();
+  if (!inline) el('bedTempDialog').showModal();
 }
 async function submitBedTemperature(value) {
   if (bedPending) return;
@@ -2119,7 +2460,7 @@ async function submitBedTemperature(value) {
     const data = await postLocal('action', url, payload, 20000);
     el('bedTempStatus').textContent = t(data.state);
     await updateStatus();
-    if (data.outcome === 'confirmed') el('bedTempDialog').close();
+    if (data.outcome === 'confirmed' && el('bedTempDialog').open) el('bedTempDialog').close();
   } catch (error) {
     el('bedTempStatus').textContent = error.message || t("Command result unavailable.");
   } finally {
@@ -2130,7 +2471,7 @@ async function submitBedTemperature(value) {
     updateBedButton();
   }
 }
-if (el('bedSetButton')) el('bedSetButton').onclick = openBedDialog;
+if (el('bedSetButton')) el('bedSetButton').onclick = () => openBedDialog();
 if (el('dismissBedTemp')) el('dismissBedTemp').onclick = () => el('bedTempDialog').close();
 if (el('bedTempOff')) el('bedTempOff').onclick = () => submitBedTemperature(0);
 if (el('bedTempForm')) el('bedTempForm').onsubmit = event => {
@@ -2168,18 +2509,21 @@ function updateAge() {
     ? readingTime.format(-age,'second') : freshness.title;
   if (typeof updateBedButton === 'function') updateBedButton();
   if (el('printDialog').open) syncPrintConfirmState();
+  if (connectionFailure) updateMonitorContext();
   if (age > maxReadingAge && !connectionFailure) {
     el('status').textContent = t("Readings delayed");
     setReadingsSummary(t("Readings delayed"));
     updateTemperatureTrend();
     el('status').className = 'connection disconnected';
     el('monitor').classList.add('stale');
+    updateMonitorContext();
     showSlots(lastSlots);
     updateLight(null);
     updateActions({}, true);
     el('time').hidden = true;
     el('timeHint').hidden = true;
     jobReady = false;
+    if (selectedCatalogFile && !el('printSelected').disabled) selectCatalogFile(selectedCatalogFile);
     updateJobReprint();
   }
 }
@@ -2314,7 +2658,11 @@ function updateTemperatureTrend(now = Date.now()) {
 }
 
 function drawChart() {
-  if (display.monitorLayout === 'camera') drawReadingTrends();
+  if (display.monitorLayout === 'camera') {
+    drawInlinePlots();
+    drawReadingTrends();
+    return;
+  }
   updateLegend();
   const series = visibleTemperatureSeries();
   const separate = display.chartLayout === 'separate';
@@ -2322,12 +2670,13 @@ function drawChart() {
   const bed = separate ? series.filter(line => !line.nozzle) : [];
   chart.hidden = !nozzle.length;
   chartBed.hidden = !bed.length;
-  if (!el('temperaturesPanel').open) return;
+  if (!el('temperaturesPanel').open || !display.monitorChart) return;
   const end = chartEnd = Date.now();
   const start = end - chartDuration();
   const samples = temperatures.filter(sample => sample.t >= start && sample.t <= end);
   if (nozzle.length) drawTemperaturePlot(chart, nozzle, samples, start, end, separate ? el('chartNozzle').textContent : '');
   if (bed.length) drawTemperaturePlot(chartBed, bed, samples, start, end, t("Bed"));
+  if (chartCursor) showChartSample(chartCursor.canvas, samples.find(sample => sample.t === chartCursor.time));
 }
 
 function visibleTemperatureSeries() {
@@ -2360,7 +2709,7 @@ function temperatureAxis(samples, series, separate) {
   return {min, max, steps:(max - min) / step};
 }
 
-function drawTemperaturePlot(canvas, series, samples, start, end, title) {
+function drawTemperaturePlot(canvas, series, samples, start, end, title, inline=false) {
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (!width || !height) return;
@@ -2372,7 +2721,8 @@ function drawTemperaturePlot(canvas, series, samples, start, end, title) {
   ctx.scale(scale, scale);
   const colors = getComputedStyle(canvas);
   const left = 41, right = width - 16, top = title ? 26 : 11, bottom = height - 26;
-  const {min,max,steps} = temperatureAxis(samples, series, Boolean(title));
+  const percent = series[0].unit === '%';
+  const {min,max,steps} = temperatureAxis(samples, series, !percent && (inline || Boolean(title)));
   const x = t => left + (t - start) / (end - start) * (right - left);
   const y = value => bottom - (Math.max(min, value) - min) / (max - min) * (bottom - top);
   ctx.font = '11px "Segoe UI", sans-serif';
@@ -2385,7 +2735,7 @@ function drawTemperaturePlot(canvas, series, samples, start, end, title) {
     ctx.moveTo(left, y(value));
     ctx.lineTo(right, y(value));
     ctx.stroke();
-    ctx.fillText(Math.round(value) + '°', 5, y(value) + 4);
+    ctx.fillText(Math.round(value) + (percent ? '%' : '°'), percent ? 3 : 5, y(value) + 4);
   }
   const labelWidth = Math.max(ctx.measureText(shortTime.format(start)).width,
     ctx.measureText(shortTime.format(end)).width);
@@ -2402,8 +2752,8 @@ function drawTemperaturePlot(canvas, series, samples, start, end, title) {
     ctx.fillText(label, Math.min(width - 2 * halfWidth - 2, position - halfWidth), height - 5);
   }
   if (!samples.some(sample => series.some(({field}) => Number.isFinite(sample[field])))) {
-    const label = t("Waiting for temperature readings");
-    ctx.fillText(label, Math.max(left + 5, (width - ctx.measureText(label).width) / 2), height / 2);
+    const label = inline ? t("Collecting readings…") : t("Waiting for temperature readings");
+    ctx.fillText(label, Math.max(left + 5, (width - ctx.measureText(label).width) / 2), height / 2, right-left-5);
   }
   for (const {field,color,target} of series) {
     ctx.strokeStyle = ctx.fillStyle = colors.getPropertyValue(color).trim();
@@ -2433,8 +2783,11 @@ function drawTemperaturePlot(canvas, series, samples, start, end, title) {
   }
 }
 
+let chartCursor = null;
 function redrawTemperatureChart() {
+  chartCursor = null;
   el('chartSample').textContent = '';
+  for (const item of readingPlots.values()) item.cursor = null;
   drawChart();
 }
 chartRange.onchange = () => {
@@ -2448,6 +2801,43 @@ el('chartTool').onchange = () => {
   updateTemperatureTrend();
   redrawTemperatureChart();
 };
+// A graph selection never identifies the active extruder or changes the slot mapping.
+function renderNozzles(tools) {
+  const cards = el('nozzleCards');
+  cards.hidden = display.monitorLayout !== 'camera' || tools.length < 2;
+  if (cards.hidden) return;
+  const canChart = display.monitorChart && display.chartLines.some(key => key.startsWith('nozzle'));
+  if (cards.childElementCount !== tools.length) {
+    cards.replaceChildren(...tools.map((_, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.value = 't' + (index + 1);
+      button.setAttribute('aria-controls', 'nozzleDetail');
+      button.append(document.createElement('span'),document.createElement('strong'),document.createElement('small'));
+      button.firstChild.textContent = button.value.toUpperCase();
+      button.onclick = () => {
+        const plot = readingPlots.get('nozzle');
+        const open = !plot.open || chartKey !== button.value;
+        const picker = el('chartTool');
+        picker.value = button.value;
+        picker.onchange();
+        togglePlot(plot,open);
+      };
+      return button;
+    }));
+  }
+  tools.forEach((tool,index) => {
+    const button = cards.children[index];
+    button.disabled = !canChart;
+    button.title = (canChart ? t("Chart nozzle") : t("Nozzle")) + ' · ' + button.value.toUpperCase();
+    button.children[1].textContent = celsius(tool.actual) || '—';
+    const target = celsius(tool.target) || '—';
+    button.dataset.hasTarget = String(tool.target > 0);
+    button.lastChild.textContent = '→ ' + target;
+    button.title += ' · ' + t("Target") + ' ' + target;
+    button.setAttribute('aria-label', button.title + ' · ' + button.children[1].textContent);
+  });
+}
 function updateLegend() {
   const label = chartKey === 'nozzle' ? el('nozzleLabel').textContent : chartKey.toUpperCase();
   el('chartNozzle').textContent = label;
@@ -2456,15 +2846,34 @@ function updateLegend() {
   const picker = el('chartTool');
   picker.hidden = picker.options.length < 2 || !display.chartLines.some(key => key.startsWith('nozzle'));
 }
+function plotSeries(canvas) {
+  if (canvas.dataset.metric) return inlineSeries(canvas.dataset.metric);
+  return visibleTemperatureSeries().filter(line =>
+    display.chartLayout === 'shared' || line.nozzle === (canvas === chart));
+}
+function showChartSample(canvas, sample) {
+  const values = sample && plotSeries(canvas).filter(({field}) => Number.isFinite(sample[field]));
+  const cursor = values?.length ? {canvas,time:sample.t} : null;
+  const item = readingPlots.get(canvas.dataset.metric);
+  if (item) {
+    item.cursor = cursor;
+    item.surface.toggleAttribute('data-point',!!cursor);
+    if (cursor) item.surface.style.setProperty('--point',
+      (41 + (1 - (chartEnd-cursor.time)/chartDuration())*(canvas.clientWidth-57))+'px');
+  }
+  else chartCursor = cursor;
+  const output = item ? item.sample : el('chartSample');
+  const text = cursor ? [sampleTime.format(sample.t), ...values
+    .map(({field,label,unit}) => label + ' ' + sampleDegrees.format(sample[field]) + ' ' + (unit || '°C'))].join(' · ') : '';
+  if (output.textContent !== text) output.textContent = text;
+}
 function sampleTemperaturePlot(event) {
   const canvas = event.currentTarget;
-  const label = el('chartSample');
   const range = chartDuration();
   const start = chartEnd - range;
   const fraction = (event.offsetX - 41) / Math.max(1, canvas.clientWidth - 57);
   const time = start + range * fraction;
-  const series = visibleTemperatureSeries().filter(line =>
-    display.chartLayout === 'shared' || line.nozzle === (canvas === chart));
+  const series = plotSeries(canvas);
   let nearest = null, distance = 9000;
   if (fraction >= 0 && fraction <= 1) {
     for (const sample of temperatures) {
@@ -2475,16 +2884,30 @@ function sampleTemperaturePlot(event) {
       distance = difference;
     }
   }
-  label.textContent = nearest ? [sampleTime.format(nearest.t), ...series
-    .filter(({field}) => Number.isFinite(nearest[field]))
-    .map(({field,label}) => label + ' ' + sampleDegrees.format(nearest[field]) + ' °C')].join(' · ') : '';
+  showChartSample(canvas, nearest);
 }
-for (const canvas of [chart, chartBed]) {
+function bindPlot(canvas, description) {
+  canvas.tabIndex = 0;
+  canvas.setAttribute('aria-describedby',description);
   canvas.onpointermove = sampleTemperaturePlot;
   canvas.onpointerup = sampleTemperaturePlot;
-  canvas.onpointerleave = event => {if (event.pointerType !== 'touch') el('chartSample').textContent = '';};
+  canvas.onpointerleave = event => {if (event.pointerType !== 'touch') showChartSample(canvas,null);};
+  canvas.onkeydown = event => {
+    if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+    event.preventDefault();
+    const series = plotSeries(canvas);
+    const start = chartEnd - chartDuration();
+    const points = temperatures.filter(sample => sample.t >= start && sample.t <= chartEnd
+      && series.some(({field}) => Number.isFinite(sample[field])));
+    const cursor = canvas.dataset.metric ? readingPlots.get(canvas.dataset.metric).cursor : chartCursor;
+    const index = points.findIndex(sample => sample.t === cursor?.time);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' || index < 0 ? points.length-1
+      : Math.max(0, Math.min(points.length-1,index + (event.key === 'ArrowLeft' ? -1 : 1)));
+    showChartSample(canvas,points[next]);
+  };
 }
-let nativeToken = '';
+for (const canvas of [chart,chartBed]) bindPlot(canvas,'chartSample');
+let nativeToken = '', destinationData = null;
 function formatPrinterIdentity(item) {
   if (!item) return '';
   const id = item.serialSuffix ? item.host + ' · SN …' + item.serialSuffix : item.host;
@@ -2502,9 +2925,30 @@ function updateDestination(data) {
     lines.push(t("Monitoring") + ' · ' + formatPrinterIdentity(current),
       t("OrcaSlicer destination") + ' · ' + (recipient ? formatPrinterIdentity(recipient) : profile.host || t("Not confirmed")));
   }
-  notice.toggleAttribute('data-transfer',!lines.length);
+  const mismatch = lines.length > 0;
+  notice.toggleAttribute('data-transfer',!mismatch);
   if (data.transfer) lines.push(data.transfer === 'sending' ? t("OrcaSlicer is sending a file") : t("Monitoring resumed"));
-  notice.textContent = lines.join('   /   ');
+  if (mismatch && display.monitorLayout === 'camera') {
+    const warning = document.createElement('strong');
+    warning.textContent = t("Check the selected printer.");
+    const help = document.createElement('button');
+    help.type = 'button';
+    help.textContent = t("Check destination");
+    help.onclick = () => showInfo(t("OrcaSlicer destination"), lines.join('\n') + '\n\n' +
+      t("In Prepare, open the Wi-Fi icon beside Printer and check the address before sending."));
+    const key = JSON.stringify(lines);
+    if (notice.dataset.warning !== key) {
+      notice.dataset.warning = key;
+      notice.replaceChildren(warning, ...lines.map(line => {
+        const span = document.createElement('span');
+        span.textContent = line;
+        return span;
+      }), help);
+    }
+  } else {
+    delete notice.dataset.warning;
+    notice.textContent = lines.join('   /   ');
+  }
   notice.hidden = !lines.length;
 }
 el('restorePage').onclick = async () => {
@@ -2532,25 +2976,19 @@ async function updateTools() {
     updateTemperatureTrend();
     if (Array.isArray(data.printers)) {
       fleetPrinters = data.printers;
-      updateDestination(data);
+      syncReportedCamera(data.cameraUrl);
+      destinationData = {profile:data.profile,transfer:data.transfer};
       telemetryFailure = '';
       applyView();
       if (catalogLoaded) openReprintFromUrl();
     }
     drawChart();
-    reportedCameraSource = '';
-    if (data.cameraUrl) {
-      try { reportedCameraSource = new URL(data.cameraUrl).href; } catch {}
-    }
-    updateSnapshotButton();
-    if (data.cameraUrl && !el('cameraUrl').value && !el('cameraUrl').matches(':focus')) {
-      el('cameraUrl').value = data.cameraUrl;
-    }
   } catch (error) {
     telemetryFailure = error.status === 409 ? 'profile' : 'telemetry';
     nativeToken = '';
+    destinationData = null;
     el('deviceNotice').hidden = el('restorePage').hidden = el('restoreHint').hidden = true;
-    reportedCameraSource = '';
+    if (error.status === 409) reportedCameraSource = '';
     updateSnapshotButton();
     applyView();
     setTemperatureTrend(t("Trend unavailable"));
@@ -2919,7 +3357,84 @@ let frameUrl = '';
 let resumeCamera = false;
 const resumeKey = cameraStorageKey + '-resume';
 try { resumeCamera = localStorage.getItem(resumeKey) === '1'; } catch {}
-try { cameraUrl.value = localStorage.getItem(cameraStorageKey) || ''; } catch {}
+const cameraMode = el('cameraMode');
+function validStream(value, host) {
+  try {
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
+    if (host && url.hostname !== host) return '';
+    return url.href;
+  } catch { return ''; }
+}
+function cameraPreference(key) {
+  try {
+    const url = localStorage.getItem(key) || '';
+    // Earlier versions stored detected stock URLs alongside custom overrides.
+    const mode = localStorage.getItem(key+'-mode') ||
+      (!url || /^https?:\/\/[^/]+:8080\/\?action=stream$/i.test(url) ? 'auto' : 'custom');
+    return {mode, url};
+  } catch { return {mode:'auto', url:''}; }
+}
+const initialCamera = cameraPreference(cameraStorageKey);
+cameraMode.value = initialCamera.mode;
+let customUrl = initialCamera.url;
+cameraUrl.value = cameraMode.value === 'custom' ? customUrl : '';
+function renderCameraSource() {
+  const modern = display.monitorLayout === 'camera';
+  const automatic = cameraMode.value === 'auto';
+  cameraMode.hidden = managedCamera || !modern;
+  cameraUrl.hidden = managedCamera || (modern && automatic);
+  cameraUrl.disabled = managedCamera || cameraUrl.hidden;
+  document.querySelector('label[for="cameraUrl"]').hidden = cameraUrl.hidden;
+  const source = automatic ? reportedCameraSource : validStream(cameraUrl.value);
+  // On narrow layouts the job panel uses display:contents. Anchor the
+  // overlay to the figure itself and keep the live image mounted.
+  if (modern) {
+    const parent = el('camera').hidden ? el('cameraBar') : el('camera');
+    if (el('cameraOpen').parentNode !== parent) parent.prepend(el('cameraOpen'));
+  }
+  const watch = el('cameraWatch');
+  watch.hidden = !(managedCamera || source) || !el('camera').hidden;
+  watch.disabled = automatic && !statusAvailable;
+  el('cameraHint').textContent = managedCamera ? '' : !automatic ? t("Other source")
+    : !statusAvailable ? t("Waiting for readings") : source ? t("Stream address detected") : t("No stream address reported");
+}
+function syncReportedCamera(value) {
+  const host = selectedPrinter || fleetPrinters.find(p=>p.current)?.host || location.pathname.split('/')[1];
+  const previous = reportedCameraSource;
+  reportedCameraSource = host ? validStream(value, host) : '';
+  if (!managedCamera && cameraMode.value === 'auto') {
+    if (!cameraUrl.matches(':focus')) cameraUrl.value = reportedCameraSource;
+    if (previous !== reportedCameraSource && !directCameraSource) {
+      cameraStatus.textContent = '';
+      if (printCameraStarted && !cameraImage.hasAttribute('src')) printCameraStarted = false;
+    }
+    if (directCameraSource && directCameraSource === previous && previous !== reportedCameraSource) {
+      stopCamera();
+      printCameraStarted = false;
+      if (reportedCameraSource && !document.hidden && !el('monitor').hidden) {
+        directCameraSource = reportedCameraSource;
+        printCameraStarted = cameraOnPrint.checked && printingNow;
+        startDirectCamera();
+      }
+    }
+  }
+  renderCameraSource();
+  updateSnapshotButton();
+}
+cameraMode.onchange = () => {
+  cameraUrl.value = cameraMode.value === 'custom' ? customUrl : reportedCameraSource;
+  cameraStatus.textContent = '';
+  if (cameraMode.value === 'auto') {
+    try { localStorage.setItem(cameraStorageKey+'-mode','auto'); } catch {}
+  }
+  renderCameraSource();
+};
+cameraUrl.oninput = () => {
+  customUrl = cameraUrl.value.trim();
+  if (display.monitorLayout === 'classic') cameraMode.value = customUrl ? 'custom' : 'auto';
+};
+el('cameraWatch').onclick = () => el('cameraForm').requestSubmit();
 
 const cameraOnPrint = el('cameraOnPrint');
 const onPrintKey = cameraStorageKey + '-on-print';
@@ -2933,7 +3448,7 @@ function followPrintCamera() {
     return;
   }
   if (printCameraStarted || el('monitor').hidden || document.hidden) return;
-  if (!managedCamera && !cameraUrl.value.trim()) return;
+  if (!managedCamera && !(cameraMode.value === 'auto' ? reportedCameraSource : validStream(cameraUrl.value))) return;
   printCameraStarted = true;
   el('cameraForm').requestSubmit();
 }
@@ -2956,6 +3471,7 @@ function showCameraConnection(connected) {
   stop.hidden = !connected;
   start.disabled = connected;
   cameraUrl.readOnly = connected;
+  cameraMode.disabled = connected;
   if (restoreFocus) (connected ? stop : start).focus();
 }
 
@@ -2980,6 +3496,8 @@ function showMonitorCameraFrame(visible) {
   el('camera').hidden = !visible && cameraPhase !== 'connecting' && cameraPhase !== 'no_frame' && cameraPhase !== 'disconnected';
   cameraImage.hidden = !visible;
   if (visible) setCameraBanner('streaming');
+  if (!visible || !el('cameraWatch').hidden || (display.monitorLayout === 'camera' && el('cameraOpen').parentNode !== el('camera')))
+    renderCameraSource();
   updateSnapshotButton();
   if (!visible) el('snapshotError').textContent = '';
 }
@@ -3105,7 +3623,7 @@ async function startManagedCamera() {
 }
 function syncCameraView() {
   const shared = !el('jobs').hidden && [...jobTiles.values()].some(tile => tile.shared);
-  const monitorVisible = !el('monitor').hidden;
+  const monitorVisible = !el('monitor').hidden && !el('camera').hasAttribute('data-omitted');
   if (!monitorVisible) {
     closeCameraViewer(cameraImage);
     if (cameraSettings.open) cameraSettings.close();
@@ -3120,15 +3638,14 @@ function syncCameraView() {
     startDirectCamera();
   }
 }
-let lastDirectCameraUrl = '';
 function startDirectCamera() {
   clearTimeout(cameraTimeout);
-  lastDirectCameraUrl = directCameraSource;
   cameraImage.src = directCameraSource;
   showCameraConnection(true);
   const msg = statusAvailable ? t("Printer online, waiting for first camera frame…") : t("Connecting…");
   cameraStatus.textContent = msg;
   setCameraBanner('connecting', msg);
+  renderCameraSource();
   cameraTimeout = setTimeout(() => stopCamera(
     statusAvailable ? t("Printer online, no camera frame yet.") : t("No frame received. Check the URL and confirm the stream uses MJPEG."),
     false, 'no_frame'), 12000);
@@ -3140,14 +3657,17 @@ el('cameraForm').onsubmit = event => {
   event.preventDefault();
   if (cameraOnPrint.checked && printingNow) printCameraStarted = true;
   if (managedCamera) { startManagedCamera(); return; }
-  let url;
-  try { url = new URL(cameraUrl.value.trim()); } catch {}
-  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
-    stopCamera(t("Enter an HTTP or HTTPS MJPEG URL without a username or password."));
+  const automatic = cameraMode.value === 'auto';
+  const url = automatic ? reportedCameraSource : validStream(cameraUrl.value.trim());
+  if (!url) {
+    stopCamera(automatic ? t("No stream address reported") : t("Enter an HTTP or HTTPS MJPEG URL without a username or password."));
     return;
   }
-  try { localStorage.setItem(cameraStorageKey, url.href); } catch {}
-  directCameraSource = url.href;
+  try {
+    if (!automatic) localStorage.setItem(cameraStorageKey, url);
+    localStorage.setItem(cameraStorageKey+'-mode', cameraMode.value);
+  } catch {}
+  directCameraSource = url;
   startDirectCamera();
 };
 cameraImage.onload = () => {
@@ -3166,11 +3686,11 @@ cameraImage.onerror = () => {
 el('cameraStop').onclick = () => stopCamera();
 if (el('cameraReconnect')) el('cameraReconnect').onclick = () => {
   if (managedCamera) { startManagedCamera(); return; }
-  const target = lastDirectCameraUrl || reportedCameraSource || cameraUrl.value.trim();
-  if (target) { directCameraSource = target; startDirectCamera(); }
-  else cameraSettings.showModal();
+  if (cameraMode.value === 'auto' && !reportedCameraSource) cameraSettings.showModal();
+  else el('cameraForm').requestSubmit();
 };
 // Both layouts share the same elements, listeners, camera session and request targets.
+let fleetPrinters = [];
 const panelDefaults = {historyTotals:true, printerDetails:false, manualPanel:true, readingsPanel:true,
   temperaturesPanel:true, 'files-section':true};
 let mountedLayout = null;
@@ -3186,41 +3706,36 @@ const classicNativeTitle = nativePage.textContent;
 const monitorMain = document.querySelector('#monitor .monitor-main');
 const sidebar = el('printerTools');
 const temperaturesPanel = el('temperaturesPanel');
-const trendButtons = document.querySelectorAll('.reading-trend-button');
-for (const button of trendButtons) {
-  button.setAttribute('aria-expanded', String(temperaturesPanel.open));
-  button.onclick = () => {
-    if (!temperaturesPanel.open && button.contains(el('nozzleTrend'))) {
-      const picker = el('chartTool');
-      const field = el('singleNozzle').dataset.field;
-      if ([...picker.options].some(option => option.value === field)) {
-        picker.value = field;
-        picker.onchange();
-      }
-    }
-    temperaturesPanel.open = !temperaturesPanel.open;
-    if (temperaturesPanel.open) temperaturesPanel.scrollIntoView({block:'nearest'});
-  };
-}
 const nativeHome = nativePage.parentElement;
 const jobTools = el('cameraOpen').parentElement;
 const originalLabels = new Map(['readouts-title','fanReading','speedReading'].map(id => {
   const parent = id === 'readouts-title' ? el(id) : el(id).querySelector('dt');
   return [id, parent.lastChild.textContent];
 }));
-function panelKey(id) {
+function panelKey(id,active = printingNow) {
   const prefix = display.monitorLayout === 'camera' ? 'ff-camera-layout:' : 'ff-layout:';
-  return prefix + (explicitPrinter || location.pathname) + ':' + id;
+  const device = display.monitorLayout === 'camera' ? workspaceDevice() : explicitPrinter;
+  const mode = (id === 'files-section' || id === 'readingsPanel' || id.endsWith('Detail') || id === 'cameraFold') && display.monitorLayout === 'camera' && active ? 'active:' : '';
+  return prefix + (device || location.pathname) + ':' + mode + id;
 }
 function savedPanel(id) {
   try {
-    const value = localStorage.getItem(panelKey(id));
+    let value = localStorage.getItem(panelKey(id));
+    if (value === null && display.monitorLayout === 'camera' && workspaceDevice() && !explicitPrinter
+        && !(printingNow && ['files-section','readingsPanel','cameraFold'].includes(id)) && !(printingNow && id.endsWith('Detail')))
+      value = localStorage.getItem('ff-camera-layout:' + location.pathname + ':' + id);
     if (value !== null) return value === 'open';
   } catch {}
-  return id === 'temperaturesPanel' && display.monitorLayout === 'camera' ? false : panelDefaults[id];
+  if (display.monitorLayout === 'camera') {
+    if (id === 'temperaturesPanel' || id === 'files-section') return false;
+  }
+  return panelDefaults[id];
 }
 function syncManualPanel(active) {
+  const transitioned = printingNow !== active;
   printingNow = active;
+  if (transitioned && el('workspaceEditor')?.open) el('workspaceEditor').close();
+  if (transitioned && display.monitorLayout === 'camera') restoreWorkspace();
   const lock = display.monitorLayout === 'camera' && active;
   if (lock === manualSection.hasAttribute('data-printing')) return;
   manualSection.toggleAttribute('data-printing', lock);
@@ -3238,34 +3753,49 @@ for (const id of Object.keys(panelDefaults)) {
       node.open = false;
       return;
     }
-    try { localStorage.setItem(panelKey(id), node.open ? 'open' : 'closed'); } catch {}
+    // Initial folds must not become preferences before the first status arrives.
+    if (el('monitor').dataset.focus !== id && !(id === 'temperaturesPanel' && display.monitorLayout === 'camera' && !lastJobData && !node.open)) {
+      try { localStorage.setItem(panelKey(id), node.open ? 'open' : 'closed'); } catch {}
+    }
     if (id === 'temperaturesPanel') {
-      for (const button of trendButtons) button.setAttribute('aria-expanded', String(node.open));
       redrawTemperatureChart();
     }
+    if (id === 'readingsPanel' && node.open) drawChart();
   };
 }
 function applyMonitorLayout() {
   const focus = display.monitorLayout === 'camera';
-  if (mountedLayout === display.monitorLayout) return;
+  if (lastJobData) renderNozzles(lastJobData.tools || []);
+  if (mountedLayout === display.monitorLayout) {
+    if (focus) drawInlinePlots();
+    if (lastJobData) updateMonitorContext();
+    return;
+  }
   const panel = el('jobPanel'), job = el('job');
   if (focus) {
     // The camera never leaves its frame, even when switching during a live stream.
-    sidebar.prepend(job, el('readingsPanel'), el('temperaturesPanel'), nativePage);
-    monitorMain.append(manualSection, el('materials'));
-    panel.prepend(el('cameraOpen'));
+    panel.prepend(job);
+    el('cameraBar').hidden = false;
+    el(el('camera').hidden ? 'cameraBar' : 'camera').prepend(el('cameraOpen'));
     panel.append(monitorMain);
     nativePage.textContent = t("Printer page");
   } else if (mountedLayout) {
+    setFocusPanel('');
+    unmountWorkspace();
+    panel.append(el('cameraBar'),el('camera'));
     panel.after(monitorMain);
     monitorMain.prepend(el('readingsPanel'), el('temperaturesPanel'));
     sidebar.prepend(manualSection, el('materials'));
     nativeHome.append(nativePage);
     nativePage.textContent = classicNativeTitle;
+    el('cameraBar').hidden = true;
     jobTools.prepend(el('cameraOpen'));
     panel.prepend(job);
   }
+  setFocusPanel('');
+  mountControlPanels(focus);
   panel.classList.toggle('jobs-card', !focus);
+  if (focus) {mountWorkspace(); if (lastJobData) updateBedButton();}
   for (const [id,icon] of [['statJobs','print'],['statHours','history'],['statSuccess','check']]) {
     const metric = el(id).parentElement;
     if (focus) metric.dataset.icon = icon;
@@ -3284,8 +3814,92 @@ function applyMonitorLayout() {
   }
   const switchedLayout = Boolean(mountedLayout);
   mountedLayout = display.monitorLayout;
-  if (lastJobData) showRemaining(lastJobData);
+  if (switchedLayout) {
+    renderCameraSource();
+    if (destinationData) updateDestination(destinationData);
+  }
+  if (lastJobData) {
+    showRemaining(lastJobData);
+    updateMonitorContext();
+  }
+  renderManual();
+  drawChart();
   if (switchedLayout && typeof updateAge === 'function') updateAge();
+}
+function monitorPhase(data) {
+  if (el('monitor').classList.contains('stale')) return 'offline';
+  if (!data) return 'connecting';
+  if (data.sensors?.errorCode || ['ERROR','ATTENTION'].includes(data.state)) return 'error';
+  if (data.state === 'HEATING') return 'heating';
+  if (['PAUSED','PAUSING'].includes(data.state)) return 'paused';
+  if (data.active) return 'printing';
+  if (data.state === 'CALIBRATING' || ['waiting','running','checking'].includes(data.calibration?.phase)) return 'calibration';
+  if (['HOMING','MOVING'].includes(data.state) || data.manual?.releaseHoming || data.manual?.checkingPosition
+      || data.sensors?.moveMode === 'MOVING') return 'motion';
+  if (data.complete) return 'complete';
+  return jobReady ? 'ready' : 'busy';
+}
+function renderOperation() {
+  const box = el('operation'), phase = el('monitor').dataset.phase;
+  const service = phase === 'calibration' || phase === 'motion';
+  let text = '';
+  if (display.monitorLayout === 'camera' && !lastJobData?.active && phase !== 'offline') {
+    const calibrationText = el('calibrationMessage').textContent;
+    if (calibrationRequest || phase === 'calibration') text = calibrationText || t("Calibration in progress");
+    else if (pendingMotion || manualPending) {
+      if (!pendingMotion || manualSection.hidden) text = manualDetail || manualFeedback;
+    }
+    else if (phase === 'motion') text = manualMotion || (manual?.checkingPosition ? t("Checking position…")
+      : manual?.releaseHoming ? t("Waiting for Home to finish…") : t("Moving…"));
+    else if (manualDetail || manualFeedback) {
+      // Finished actions already report their result in the relevant control.
+      const key = manualSection.dataset.command || '';
+      const local = key.startsWith('heat') ? !heatControls.hidden && manualSection.open
+        : /^(e[+-]|timer|level|shaper)/.test(key) || !manualSection.hidden;
+      if (!local) text = manualDetail || manualFeedback;
+    }
+    else if (manual?.released || manualHomeRequired) text = t("Press Home to move.");
+    else if (calibrationText && phase !== 'error') text = calibrationText;
+  }
+  if (lastJobData && !lastJobData.active && phase !== 'offline' && phase !== 'error') {
+    const pending = pendingMotion || manualPending || service;
+    const label = display.monitorLayout === 'camera' && pending && ['READY','IDLE'].includes(lastJobData.state)
+      ? t("Busy") : stateLabel(lastJobData.status) || t("Connected");
+    if (el('status').textContent !== label) el('status').textContent = label;
+  }
+  box.hidden = !text;
+  box.toggleAttribute('data-busy', service || !!pendingMotion || manualPending);
+  if (box.textContent !== text) box.textContent = text;
+}
+function updateMonitorContext() {
+  const phase = monitorPhase(lastJobData);
+  const modern = display.monitorLayout === 'camera';
+  const monitor = el('monitor');
+  monitor.dataset.phase = phase;
+  if (modern && monitor.hasAttribute('data-workspace')) syncWorkspace();
+  renderOperation();
+  const notice = el('errorNotice');
+  notice.hidden = modern || phase !== 'error' || !notice.textContent || view !== 'monitor';
+  const issue = el('monitorIssue');
+  issue.hidden = !modern || !['error','offline'].includes(phase);
+  if (!issue.hidden) {
+    const message = phase === 'error' ? notice.textContent || t("Check the printer display")
+      : lastObservation ? el('freshness').title : t("Readings unavailable");
+    if (issue.textContent !== message) issue.textContent = message;
+  }
+  const printer = fleetPrinters.find(item => item.current);
+  const identity = el('monitorIdentity');
+  identity.hidden = !modern || !printer;
+  if (!identity.hidden) {
+    const suffix = printer.serialSuffix || lastStatusSerial.slice(-6);
+    const label = printer.host + (suffix ? ' · SN …' + suffix : '');
+    if (identity.textContent !== label) identity.textContent = label;
+    identity.title = currentPrinterIdentity();
+  }
+  const clear = el('monitorClear');
+  clear.hidden = !modern || !['ready','complete'].includes(phase) || !printer || printer.error
+    || telemetryFailure || !printer.observedAt || fleetDelayed(printer) || !waitingForPartRemoval(printer);
+  el('uploadFile').disabled = !jobReady || !statusAvailable || phase === 'offline';
 }
 function showRemaining(data) {
   const seconds = data.remaining;
@@ -3300,13 +3914,145 @@ function showRemaining(data) {
   caption.textContent = t("Time left");
   label.replaceChildren(value, caption);
 }
+// Each metric owns its fold and cursor. All plots use the same time window
+// so timestamps line up when two readings are open together.
+const readingPlots = new Map();
+function inlineSeries(key) {
+  if (!display.monitorChart) return [];
+  const color = key === 'bed' ? '--bed-series' : '--blue';
+  if (key === 'nozzle' || key === 'bed') {
+    return visibleTemperatureSeries().filter(line => line.nozzle === (key === 'nozzle'))
+      .map(line => line.target ? {...line,label:t("Target")} : line);
+  }
+  if (key === 'chamber') {
+    const lines = [{field:key,color,label:t("Chamber")}];
+    if (lastJobData?.chamber?.target != null) lines.push({field:'chamberTarget',color,label:t("Target"),target:true});
+    return lines;
+  }
+  return [{field:key,color,label:key === 'fan' ? t("Fan") : t("Speed"),unit:'%'}];
+}
+function togglePlot(item, open) {
+  item.open = open;
+  item.cursor = null;
+  try {localStorage.setItem(panelKey(item.detail.id), open ? 'open' : 'closed');} catch {}
+  drawChart();
+}
+function createReadingPlot(key) {
+  const row = el(key === 'nozzle' ? 'singleNozzle' : key+'Reading');
+  const label = row.querySelector('dt');
+  label.id ||= key+'Label';
+  let button = row.querySelector('.reading-trend-button');
+  if (!button) {
+    button = el('nozzleTrend').parentNode.cloneNode(true);
+    button.firstElementChild.id = key+'Trend';
+    row.querySelector('dd').prepend(button);
+  }
+  const detail = document.createElement('dd');
+  detail.id = key+'Detail';
+  detail.className = 'reading-detail';
+  detail.hidden = true;
+  button.setAttribute('aria-controls',detail.id);
+  button.setAttribute('aria-labelledby',label.id);
+  button.removeAttribute('title');
+  const head = document.createElement('div'), legend = document.createElement('span');
+  head.className = 'plot-head';
+  legend.className = 'chart-legend';
+  head.append(legend);
+  const canvas = document.createElement('canvas'), sample = document.createElement('output');
+  canvas.className = 'chart';
+  canvas.id = key+'Plot';
+  canvas.dataset.metric = key;
+  canvas.setAttribute('role','img');
+  sample.id = key+'Sample';
+  sample.className = 'sample-value';
+  bindPlot(canvas,sample.id);
+  const surface = document.createElement('div');
+  surface.className = 'plot-surface';
+  surface.append(canvas);
+  detail.append(head,surface,sample);
+  row.append(detail);
+  const item = {key,row,detail,button,head,legend,canvas,surface,sample,open:false};
+  readingPlots.set(key,item);
+  row.onclick = event => {
+    if (display.monitorLayout !== 'camera' || button.hidden || detail.contains(event.target)
+        || event.target.closest('.temp-trigger:enabled')) return;
+    togglePlot(item,!item.open);
+  };
+}
+for (const key of ['nozzle','bed','fan','speed','chamber']) createReadingPlot(key);
+const readingsRange = chartRange.cloneNode(true);
+readingsRange.id = 'readingsRange';
+readingsRange.setAttribute('aria-label',t("Range"));
+readingsRange.hidden = true;
+readingsRange.onchange = () => {
+  chartRange.value = readingsRange.value;
+  chartRange.onchange();
+};
+el('freshness').parentNode.after(readingsRange);
+const bedEdit = el('bedSetButton');
+const bedReadout = document.createElement('span');
+bedReadout.className = 'bed-value';
+function drawInlinePlots() {
+  const end = chartEnd = Date.now(), start = end - chartDuration();
+  const samples = temperatures.filter(row=>row.t >= start && row.t <= end);
+  let hasPlot = false;
+  if (readingsRange.value !== chartRange.value) readingsRange.value = chartRange.value;
+  for (const item of readingPlots.values()) {
+    const {key,button,detail,head,legend,canvas,sample} = item;
+    const series = inlineSeries(key);
+    const multi = key === 'nozzle' && !el('nozzleCards').hidden;
+    if (key === 'nozzle') {
+      if (multi && detail.parentNode === item.row) el('nozzleCards').after(detail);
+      if (!multi && detail.parentNode !== item.row) item.row.append(detail);
+    }
+    button.hidden = !series.length;
+    const expanded = item.open && !button.hidden && (multi || !item.row.hidden);
+    hasPlot ||= expanded;
+    detail.hidden = !expanded;
+    button.setAttribute('aria-expanded',String(expanded));
+    if (multi) for (const card of el('nozzleCards').children)
+      card.setAttribute('aria-expanded',String(expanded && chartKey === card.value));
+    // Keep tool legends with their chart. Narrow rows need the full line below the value.
+    const inline = expanded && !multi && button.clientWidth >= 270;
+    const slot = inline ? button : head;
+    if (legend.parentNode !== slot) slot.append(legend);
+    head.hidden = !expanded || inline;
+    item.surface.hidden = sample.hidden = !expanded;
+    if (!expanded || !canvas.clientWidth) continue;
+    const plotted = series.filter(line=>samples.some(point=>Number.isFinite(point[line.field])));
+    const signature = String(multi) + plotted.map(line=>line.field + line.label).join('|');
+    if (item.signature !== signature) {
+      item.signature = signature;
+      item.cursor = null;
+      legend.replaceChildren(...plotted.map(line=>{
+        const span = document.createElement('span');
+        span.style.setProperty('--series','var(' + line.color + ')');
+        span.classList.toggle('target',Boolean(line.target));
+        span.textContent = line.target || multi || !['nozzle','bed','chamber'].includes(key) ? line.label : t("Measured");
+        return span;
+      }));
+    }
+    if (plotted.length && (key === 'fan' || key === 'speed')) {
+      const values = samples.map(point=>point[key]).filter(Number.isFinite);
+      const min = Math.min(...values), max = Math.max(...values);
+      const range = (min === max ? sampleDegrees.format(max)
+        : sampleDegrees.format(min) + '–' + sampleDegrees.format(max)) + ' %';
+      if (legend.firstChild.textContent !== range) legend.firstChild.textContent = range;
+    }
+    drawTemperaturePlot(canvas,series,samples,start,end,'',true);
+    showChartSample(canvas,item.cursor ? samples.find(s=>s.t === item.cursor.time) : null);
+  }
+  readingsRange.hidden = !hasPlot;
+}
 function drawReadingTrends() {
   const now = Date.now(), period = 5 * 60000;
   const samples = temperatures.filter(row => row.t >= now-period && row.t <= now+1000);
-  for (const [id, field] of [['nozzleTrend',el('singleNozzle').dataset.field || 'nozzle'], ['bedTrend','bed']]) {
-    const canvas = el(id), ctx = canvas.getContext('2d');
+  for (const {key,button} of readingPlots.values()) {
+    if (button.hidden || button.getAttribute('aria-expanded') === 'true' || !button.clientWidth) continue;
+    const field = inlineSeries(key)[0]?.field;
+    const canvas = button.querySelector('canvas'), ctx = canvas.getContext('2d');
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    if (connectionFailure || !display.monitorChart || !samples.length || now-samples.at(-1).t > 30000) continue;
+    if (!field || connectionFailure || !samples.length || now-samples.at(-1).t > 30000) continue;
     const values = samples.map(row=>row[field]).filter(Number.isFinite);
     if (values.length < 2) continue;
     const low = Math.min(...values), high = Math.max(...values);
@@ -3328,12 +4074,12 @@ function drawReadingTrends() {
     ctx.stroke();
   }
 }
-applyMonitorLayout();
 el('history').ontoggle = () => {
   if (!el('history').open) stopHistoryImages();
   else updateHistory();
 };
 new ResizeObserver(drawChart).observe(el('chartPlots'));
+new ResizeObserver(drawChart).observe(el('readingsPanel'));
 // On a short screen let the entire sidebar scroll into view before pinning it.
 new ResizeObserver(() => {
   if (mountedLayout === 'camera') sidebar.style.setProperty('--rail-height', sidebar.offsetHeight + 'px');
@@ -3426,7 +4172,11 @@ function updateJob(data) {
   const card = el('job');
   const previousJob = jobFile;
   lastCompletedFile = data.active ? '' : data.lastCompleted?.file || '';
-  jobReady = isReadyForReprint(data.state, data.active);
+  const ready = isReadyForReprint(data.state, data.active) && !data.sensors?.errorCode;
+  if (ready !== jobReady) {
+    jobReady = ready;
+    selectCatalogFile(selectedCatalogFile);
+  }
   showCompletionHint(card, data.complete, jobReady);
   jobFile = data.active || (data.complete && !lastCompletedFile) ? data.file || '' : '';
   if (catalogLoaded && (data.fileCatalogRevision !== catalogRevision
@@ -3445,13 +4195,13 @@ function updateJob(data) {
   updateJobLink();
   updateJobReprint();
   renderJobProgress(card, showProgress ? data.percent : null);
-  el('time').hidden = !showProgress || data.remaining == null;
+  el('time').hidden = !showProgress || data.remaining == null || ['PAUSED', 'PAUSING'].includes(data.state);
   const finish = data.state === 'PAUSED' ? '' : finishAt(data.remaining, data.observedAt);
   el('finishTime').hidden = !finish;
   el('finishTime').textContent = finish ? t("Finish ≈ {time}", {time:finish}) : '';
   lastJobData = data;
   showRemaining(data);
-  el('timeHint').hidden = !data.active || !data.timeHint;
+  el('timeHint').hidden = !data.active || !data.timeHint || ['3','4'].includes(data.family);
   el('timeHint').textContent = t(data.timeHint);
   el('layers').textContent = jobLayerLabel(data.layer, data.layerTotal);
   el('elapsed').textContent = data.elapsed == null ? '' : t("Elapsed: {time}", {time:duration(data.elapsed)});
@@ -3470,7 +4220,7 @@ function currentPrinterIdentity() {
   return printer.name && printer.name !== printer.host ? printer.name + ' (' + id + ')' : id;
 }
 function updateBedButton() {
-  const button = el('bedSetButton');
+  const button = bedEdit;
   if (!button) return;
   const age = readingAge(lastObservation);
   const stale = !statusAvailable || (age != null && age > maxReadingAge);
@@ -3483,6 +4233,35 @@ function updateBedButton() {
       ? t("Check the printer status before heating the bed.")
       : t("Printer must be idle to change the bed temperature.");
   else button.title = t("Set bed temperature");
+  if (display.monitorLayout === 'camera') {
+    const form = el('bedTempForm');
+    const device = JSON.stringify([selectedPrinter,lastStatusSerial]);
+    if (nozzleInput.dataset.device !== device || printingNow || stale) {
+      showHeaterPresets(null);
+      const target = lastJobData?.nozzleTarget;
+      nozzleInput.value = Number.isInteger(target) && target >= 180 && target <= 280 ? String(target) : '200';
+      nozzleInput.dataset.device = printingNow || stale ? '' : device;
+    }
+    refreshNozzleEditor();
+    const identity = JSON.stringify([selectedPrinter,lastStatusSerial,lastBedControl?.minTemp,lastBedControl?.maxTemp]);
+    if (!lastBedControl || stale || printingNow) {
+      form.hidden = true;
+      delete form.dataset.device;
+    } else if (form.dataset.device !== identity && !bedPending) {
+      openBedDialog(true);
+      form.dataset.device = identity;
+      form.hidden = false;
+    }
+    bedHeading.hidden = form.hidden;
+    heaters.hidden = nozzleHeading.hidden && form.hidden;
+    for (const [heading,value] of [[nozzleHeading,lastJobData?.nozzle],[bedHeading,lastBedActual]]) {
+      heading.querySelector('small').textContent = stale ? '—' : celsius(value) || '—';
+    }
+    el('bedTempInput').disabled = !allowed || !lastBedControl.canHeat;
+    validateHeater(el('bedTempInput'),el('applyBedTemp'));
+    el('bedTempOff').disabled = !allowed || !lastBedControl.canOff;
+    for (const preset of el('bedPresets').children) preset.disabled = el('bedTempInput').disabled;
+  }
 }
 async function updateStatus() {
   if (setupTab || polling || document.visibilityState !== 'visible') return;
@@ -3494,7 +4273,8 @@ async function updateStatus() {
     connectionFailure = '';
     connectionErrorKind = '';
     lastObservation = data.observedAt;
-    lastBedControl = data.bedControl || null;
+    const printing = Boolean(data.active || ['PAUSED','PAUSING'].includes(data.state));
+    lastBedControl = printing ? null : data.bedControl || null;
     lastStatusSerial = data.info?.serial || '';
     lastBedActual = data.bed;
     lastBedTarget = data.bedTarget;
@@ -3507,7 +4287,7 @@ async function updateStatus() {
       submittedFile = null;
     }
     lastSlots = data.materials || [];
-    creatorMaterials = data.materialFamily === 'creator';
+    creatorMaterials = data.family === 'creator' || data.materialFamily === 'creator';
     showSlots(lastSlots, data.slotEditor);
     updateLight(data.light);
     connection.className = ['Error', 'Needs Attention', 'Paused', 'Pausing'].includes(data.status)
@@ -3526,6 +4306,8 @@ async function updateStatus() {
     const picker = el('chartTool');
     if (picker.options.length !== tools.length) {
       picker.replaceChildren(...tools.map((_,i) => new Option('T'+(i+1),'t'+(i+1))));
+      if (display.monitorLayout === 'camera' && tools.filter(tool => tool.target > 0).length === 1)
+        picker.selectedIndex = tools.findIndex(tool => tool.target > 0);
       chartKey = tools.length ? picker.value : 'nozzle';
     }
     updateLegend();
@@ -3542,6 +4324,7 @@ async function updateStatus() {
       el('nozzle').textContent = plain(tool.actual);
       el('nozzleTarget').textContent = '/ ' + celsius(tool.target);
     }
+    renderNozzles(tools);
     const others = el('otherTools');
     others.hidden = !multi;
     if (multi) {
@@ -3562,23 +4345,28 @@ async function updateStatus() {
       el(key).textContent = data[key] == null ? '' : data[key] + ' %';
     }
     updateJob(data);
-    syncManualPanel(Boolean(data.active || ['PAUSED','PAUSING'].includes(data.state)));
-    managedCamera = Boolean(data.managedCamera);
+    syncManualPanel(printing);
+    if (managedCamera !== Boolean(data.managedCamera)) {
+      if (directCameraSource || cameraSession) stopCamera();
+      managedCamera = Boolean(data.managedCamera);
+      printCameraStarted = false;
+    }
+    if (data.cameraChecked || data.cameraUrl) syncReportedCamera(data.cameraUrl);
+    else renderCameraSource();
     if (!printingNow) followPrintCamera();
-    cameraUrl.hidden = managedCamera;
-    cameraUrl.disabled = managedCamera;
-    document.querySelector('label[for="cameraUrl"]').hidden = managedCamera;
     syncCameraView();
     updatePrinter(data);
     updateActions(data);
     updateBedButton();
     updateAge();
+    updateMonitorContext();
     if (!catalogLoaded) refreshFiles();
   } catch (error) {
     connection.className = 'connection disconnected';
     statusAvailable = false;
     connectionFailure = error.message;
     connectionErrorKind = error.errorKind || '';
+    renderCameraSource();
     lastBedControl = null;
     updateBedButton();
     if (el('printDialog').open) syncPrintConfirmState();
@@ -3586,10 +4374,12 @@ async function updateStatus() {
     setReadingsSummary(error.status === 409 ? t("Profile changed") : t("Readings unavailable"));
     connection.title = error.message;
     el('monitor').classList.add('stale');
+    updateMonitorContext();
     showSlots(lastSlots);
     updateLight(null);
     updateActions({}, error.status !== 409);
     jobReady = false;
+    if (selectedCatalogFile && !el('printSelected').disabled) selectCatalogFile(selectedCatalogFile);
     updateJobReprint();
     showCompletionHint(el('job'), false, false);
     el('time').hidden = true;
@@ -3634,7 +4424,7 @@ function updatePrinter(data) {
   const door = {open:"Open", close:"Closed"}[sensors.door];
   if (door) parts.push(t("Door / lid: {state}", {state:t(door)}));
   if (sensors.errorCode) parts.push(t("Error: {code}", {code:sensors.errorCode}));
-  el('errorNotice').hidden = !sensors.errorCode || view !== 'monitor';
+  el('errorNotice').hidden = !sensors.errorCode || view !== 'monitor' || display.monitorLayout === 'camera';
   el('errorNotice').textContent = sensors.errorCode ? [t("Error: {code}", {code:sensors.errorCode}),
     data.errorDescription ? t(data.errorDescription) : t("Check the printer display")].join(' · ') : '';
   set('printerSensors', Object.keys(ends).length ? t("Endstops: {state}", {state:parts.join('  ')}) : parts.join('  '));
@@ -3645,7 +4435,72 @@ let calibration = null, calibrationRequest = '';
 const calibrationLabels = {level:t("Bed leveling"), shaper:t("Input shaper")};
 let manualFeedback = '', manualDetail = '', manualMotion = '', feedbackTimer;
 let fastMotionPollUntil = 0;
+let pendingMotion = null;
+let unconfirmedMove = null;
+function finishMotion(confirmed = false, timedOut = false) {
+  if (!pendingMotion) return;
+  const {label} = pendingMotion;
+  // Only an expired axis readback is a candidate. A lost connection,
+  // cancelled wait or a failed Home is not evidence that homing is needed.
+  unconfirmedMove = timedOut && pendingMotion.move ? pendingMotion : null;
+  pendingMotion = null;
+  clearTimeout(feedbackTimer);
+  manualDetail = label + ' · ' + (confirmed ? '✓ ' + t("Confirmed") : t("Not confirmed"));
+  feedbackTimer = setTimeout(() => { manualDetail = ''; renderManual(); }, confirmed ? 4000 : 12000);
+  renderManual();
+}
+function trackMotion(data, key, serial) {
+  const move = data.motion;
+  const label = move ? move.axis + ' ' + move.start + ' → ' + move.target + ' mm' : manualLabel(key);
+  pendingMotion = {label, move, serial, after:data.acceptedAt, sawHome:false, released:!!manual?.released};
+  manualFeedback = '';
+  manualDetail = label + ' · ' + t("Waiting for readings");
+  unconfirmedMove = null;
+  feedbackTimer = setTimeout(() => finishMotion(false, true), move ? 12000 : 45000);
+}
+function observeMotion(data) {
+  const check = pendingMotion || unconfirmedMove;
+  if (!check) return;
+  if (!data.state || data.active || data.sensors?.errorCode || ['ERROR','ATTENTION','CALIBRATING'].includes(data.state)
+      || (check.serial && data.info?.serial !== check.serial)
+      || (data.observedAt != null && readingAge(data.observedAt) > maxReadingAge)) {
+    unconfirmedMove = null;
+    return finishMotion();
+  }
+  check.canSuggestHome = false;
+  if (unconfirmedMove && data.state === 'HOMING') {
+    unconfirmedMove = null;
+    return;
+  }
+  if (!(data.sampleStarted > check.after)) return;
+  const mode = data.sensors?.moveMode;
+  if (data.state === 'HOMING') check.sawHome = true;
+  if (!['IDLE','READY'].includes(data.state) || manual?.releaseHoming || manual?.checkingPosition
+      || manual?.released || mode === 'MOVING') return;
+  if (check.move) {
+    const actual = manual?.position?.[check.move.axis];
+    if (!Number.isFinite(actual)) return;
+    if (Math.abs(actual - check.move.target) <= .025) {
+      // Late readings dismiss the suggestion, but cannot confirm the old command.
+      if (unconfirmedMove) unconfirmedMove = null;
+      else finishMotion(true);
+    } else check.canSuggestHome = manual.allowed.includes('home');
+  } else if (manual?.allowed.includes('home') && (check.sawHome || check.released || data.homeParked)) {
+    finishMotion(true);
+  }
+}
+function travelHint(key) {
+  if (!manual?.travelLimited?.includes(key)) return '';
+  const axis = key[0].toUpperCase(), position = manual.position?.[axis];
+  const edge = manual.bounds?.[axis]?.[key[1] === '+' ? 1 : 0];
+  const distance = (edge - position) * (key[1] === '+' ? 1 : -1);
+  return t("This step exceeds the axis travel limit") + (Number.isFinite(distance)
+    ? ' · ' + axis + key[1] + ' ≤ ' + Math.max(0, Math.floor(distance * 100) / 100) + ' mm' : '');
+}
 const manualBody = el('manualBody');
+// Keep references when the modern layout moves groups out of the classic panel.
+const manualGroups = [...manualBody.querySelectorAll('[data-group]')];
+const manualButtons = [...manualBody.querySelectorAll('button')];
 function manualLabel(key) {
   if (/^[xyze][+-]/.test(key)) return key[0].toUpperCase() + ' ' + key.slice(1).replace('-', '−') + ' mm';
   if (key.startsWith('heat')) return key === 'heat0' ? t("Heat off") : t("Nozzle {temperature} °C", {temperature:key.slice(4)});
@@ -3659,7 +4514,11 @@ function manualKey(button) {
     return 'z' + (delta > 0 ? '+' : '') + delta;
   }
   if (button.dataset.jog) return button.dataset.jog + el('jogStep').querySelector(':checked').value;
-  if (button.hasAttribute('data-heat')) return 'heat' + el('heatTarget').value;
+  if (button.hasAttribute('data-heat')) {
+    const field = el('heatTarget');
+    if (field.type === 'number' && (!/^[1-9][0-9]{2}$/.test(field.value) || !field.validity.valid)) return '';
+    return 'heat' + field.value;
+  }
   if (button.hasAttribute('data-timer')) return 'timer' + el('manualTimer').value;
   return button.dataset.manual;
 }
@@ -3672,15 +4531,22 @@ function renderManual() {
   const distance = el('feedDistance');
   if (distance) distance.textContent = manual?.filamentNeedsHeat ? t("Heat nozzle to 180 °C") : t("10 mm per move");
   const timer = el('manualTimer');
+  if (el('serviceDeck')) {
+    const device = JSON.stringify([selectedPrinter,lastStatusSerial]);
+    if (timer.dataset.device !== device) {
+      timer.dataset.device = device;
+      delete timer.dataset.edited;
+    }
+  }
   if (!timer.dataset.edited) timer.value = manual?.timerValue ?? '';
-  for (const node of manualBody.querySelectorAll('[data-group]'))
+  for (const node of manualGroups)
     node.hidden = !manual?.groups.includes(node.dataset.group) || (node.dataset.group === 'clear' && !manual.errorCode);
-  for (const button of manualBody.querySelectorAll('button')) {
+  for (const button of manualButtons) {
     const key = manualKey(button);
     if (button.dataset.jog || button.dataset.zStep) {
       const limited = Boolean(manual?.travelLimited?.includes(key));
       button.dataset.travelLimited = String(limited);
-      button.title = limited ? t("This step exceeds the axis travel limit") : '';
+      button.title = travelHint(key);
     }
     if (key === 'release') {
       const released = Boolean(manual?.released);
@@ -3688,13 +4554,13 @@ function renderManual() {
       button.title = released ? t("Motors released. Press Home before moving the axes.") : t("Release motors");
       button.setAttribute('aria-label', button.title);
     }
-    button.disabled = manualPending || !manual?.allowed.includes(key)
+    button.disabled = manualPending || (!!pendingMotion && key !== 'heat0') || !manual?.allowed.includes(key) || !!manual.travelLimited?.includes(key)
       || (calibration?.phase === 'waiting' && Object.hasOwn(calibrationLabels, key));
   }
   const [status, ...hints] = (manual?.description || '').split(' · ');
   const checking = manual?.checkingPosition;
   const activity = el('manualActivity');
-  activity.textContent = manualDetail || manualFeedback;
+  activity.textContent = calibration?.phase === 'running' ? '' : manualDetail || manualFeedback;
   activity.title = activity.textContent;
   if (status === 'Locked') hints[0] = calibration?.phase === 'running' ? '' : t("Manual controls require an idle printer");
   const operation = calibrationLabels[calibrationRequest || calibration?.key] || t("Calibration");
@@ -3711,23 +4577,46 @@ function renderManual() {
   const calibrationMessage = el('calibrationMessage');
   if (calibrationMessage.textContent !== message) calibrationMessage.textContent = message;
   const homeNotice = el('manualHomeNotice');
+  const advice = el('homeAdvice');
+  const suggestHome = (manualHomeRequired || unconfirmedMove?.canSuggestHome)
+    && manual?.allowed.includes('home') && !manualPending && !pendingMotion && !manualMotion
+    && !checking && !manual.releaseHoming && !manual.errorCode;
+  const explanation = suggestHome
+    ? t("Check that all axes can move freely. Press Home to re-establish the printer’s reference position before trying again.")
+    : '';
+  if (advice && advice.textContent !== explanation) advice.textContent = explanation;
+  if (el('serviceDeck')) manualSection.toggleAttribute('data-home-needed',Boolean(suggestHome || manual?.released));
   let homeMessage = '';
   if (manual?.releaseHoming) homeMessage = t("Waiting for Home to finish…");
   else if (status === 'Unavailable') homeMessage = t("Waiting for printer…");
+  else if (pendingMotion || manualPending || (manualDetail && !manualHomeRequired)) homeMessage = '';
   else if (manualMotion) homeMessage = manualMotion;
   else if (checking) homeMessage = t("Checking position…");
   else if ((manual?.released || manualHomeRequired) && manual?.allowed.includes('home'))
     homeMessage = t("Press Home to move.");
+  else if (suggestHome) homeMessage = t("Not confirmed");
   else if (hints.filter(Boolean).length) homeMessage = hints.filter(Boolean).map(part => t(part)).join(' · ');
   else if (manual?.allowed.some(key => /^[xyz][+-]/.test(key))) homeMessage = t("Ready to move");
   if (homeNotice.textContent !== homeMessage) homeNotice.textContent = homeMessage;
+  if (el('serviceDeck')) renderControlPanels();
+  renderOperation();
 }
 async function sendManual(key) {
-  if (manualPending || !manual?.allowed.includes(key)) return;
+  if (manualPending || !manual?.allowed.includes(key) || (pendingMotion && key !== 'heat0')) return;
+  if (pendingMotion) finishMotion();
+  if (manual.travelLimited?.includes(key)) {
+    clearTimeout(feedbackTimer);
+    manualFeedback = '';
+    manualDetail = travelHint(key);
+    feedbackTimer = setTimeout(() => {manualDetail = ''; renderManual();}, 4000);
+    renderManual();
+    return;
+  }
   const isCalibration = Object.hasOwn(calibrationLabels, key);
   const isAxisJog = /^[xyz][+-]/.test(key);
-  const isHttpJog = isAxisJog && manual.tcpMotion === false;
   if (isCalibration && calibration?.phase === 'waiting') return;
+  if (el('serviceDeck')) manualSection.dataset.command = key;
+  unconfirmedMove = null;
   manualDetail = '';
   if (key === 'home') manualHomeRequired = false;
   if (isCalibration) calibrationRequest = key;
@@ -3740,16 +4629,17 @@ async function sendManual(key) {
     const payload = {action:'manual/' + key};
     if (typeof lastStatusSerial === 'string' && lastStatusSerial) payload.serial = lastStatusSerial;
     const data = await postLocal('action', endpoint('/action'), payload, timeout);
-    if (!isCalibration) {
+    if (isCalibration) calibration = {key, phase:'waiting'};
+    else if (Number.isFinite(data.acceptedAt) && (key === 'home' || (isAxisJog && data.motion))) {
+      trackMotion(data, key, payload.serial);
+    } else {
       manualFeedback = t("{command} · Accepted", {command:manualLabel(key)});
-      feedbackTimer = setTimeout(() => { manualFeedback = ''; manualDetail = ''; renderManual(); }, 3000);
-      renderManual();
+      if (data.outcome === 'confirmed' || data.outcome === 'unconfirmed') manualDetail = t(data.state);
+      feedbackTimer = setTimeout(() => { manualFeedback = ''; manualDetail = ''; renderManual(); }, 5000);
     }
     if (isAxisJog) manualHomeRequired = false;
     if (isAxisJog || key === 'home' || key === 'release') fastMotionPollUntil = Date.now() + 5000;
     if (key.startsWith('timer')) delete el('manualTimer').dataset.edited;
-    if (isCalibration) calibration = {key, phase:'waiting'};
-    else if (isHttpJog || (key !== 'home' && !/^[xyze][+-]/.test(key))) manualDetail = t(data.state);
   } catch (error) {
     const homeRequired = error.code === 'home_required';
     const travelLimit = error.code === 'travel_limit';
@@ -3760,7 +4650,10 @@ async function sendManual(key) {
       : positionUnavailable ? t("Position unavailable")
       : axesBusy ? t("Axes busy") : noReply ? t("No response") : t("Command failed");
     if (homeRequired) manualHomeRequired = true;
+    feedbackTimer = setTimeout(() => {manualDetail = ''; manualFeedback = ''; renderManual();}, 12000);
     if (!homeRequired) manualDetail = isCalibration ? calibrationLabels[key] + ' · ' + error.message : error.message;
+    if (error.outcome === 'unconfirmed' || noReply)
+      manualDetail = manualLabel(key) + ' · ' + t("Not confirmed") + ' · ' + error.message;
   } finally {
     calibrationRequest = '';
     renderManual();
@@ -3771,7 +4664,7 @@ async function sendManual(key) {
 }
 manualBody.onclick = event => {
   const button = event.target.closest('button');
-  if (button) sendManual(manualKey(button));
+  if (button && manualButtons.includes(button)) sendManual(manualKey(button));
 };
 el('jogStep').onchange = renderManual;
 el('manualTimer').onchange = () => { el('manualTimer').dataset.edited = '1'; renderManual(); };
@@ -3782,18 +4675,575 @@ manualBody.onkeydown = event => {
   event.preventDefault();
   if (!event.repeat) sendManual(axis + (event.shiftKey ? '10' : '1'));
 };
+const serviceDeck = document.createElement('div');
+serviceDeck.id = 'serviceDeck';
+
+const heatControls = manualBody.querySelector('.nozzle-controls');
+const classicTarget = el('heatTarget');
+const nozzleInput = document.createElement('input');
+Object.assign(nozzleInput,{id:'heatTarget',type:'number',inputMode:'numeric',min:'180',max:'280',step:'1',required:true});
+nozzleInput.setAttribute('aria-label',t("Nozzle") + ' · ' + t("Target temperature (°C)"));
+const nozzlePresets = document.createElement('div');
+nozzlePresets.className = 'bed-presets';
+nozzlePresets.id = 'nozzlePresets';
+nozzlePresets.setAttribute('role','group');
+nozzlePresets.setAttribute('aria-label',t("Nozzle") + ' · ' + t("Presets"));
+const nozzleApply = heatControls.querySelector('[data-heat]');
+const nozzleOff = heatControls.querySelector('[data-manual="heat0"]');
+function refreshNozzleEditor() {
+  const age = readingAge(lastObservation);
+  const locked = !statusAvailable || (age != null && age > maxReadingAge) || printingNow || manualPending;
+  const allowed = manual?.allowed || [];
+  nozzleInput.disabled = locked || !!pendingMotion || !allowed.some(key=>/^heat[1-9]/.test(key));
+  validateHeater(nozzleInput,nozzleApply);
+  if (!allowed.includes(manualKey(nozzleApply))) nozzleApply.disabled = true;
+  nozzleOff.disabled = locked || !allowed.includes('heat0');
+  for (const btn of nozzlePresets.children) btn.disabled = nozzleInput.disabled || !allowed.includes('heat'+btn.value);
+}
+function validateHeater(field,button) {
+  const valid = /^[1-9][0-9]*$/.test(field.value) && field.validity.valid;
+  button.disabled = field.disabled || !valid;
+  for (const preset of el(field.getAttribute('aria-controls')).children) {
+    preset.setAttribute('aria-pressed',String(field.value === preset.value));
+  }
+  if (field.disabled && field.hasAttribute('aria-details')) showHeaterPresets(null);
+  const error = el(field.id+'Error');
+  error.hidden = field.disabled || valid;
+  field.setAttribute('aria-invalid',String(!error.hidden));
+  if (!error.hidden) error.textContent = t("Enter a temperature between {min} and {max} °C.", {min:field.min,max:field.max});
+}
+nozzleInput.oninput = refreshNozzleEditor;
+for (const temp of [180,200,220,240]) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = temp + ' °C';
+  btn.value = String(temp);
+  btn.onclick = () => { nozzleInput.value = btn.value; refreshNozzleEditor(); };
+  nozzlePresets.append(btn);
+}
+const heatResult = document.createElement('span');
+heatResult.id = 'heatResult';
+heatResult.setAttribute('role','status');
+const heaters = document.createElement('section');
+heaters.className = 'manual-group heaters';
+const bedHeading = document.createElement('strong');
+bedHeading.textContent = t("Bed");
+const nozzleHeading = document.createElement('strong');
+nozzleHeading.textContent = t("Nozzle");
+nozzleHeading.className = 'nozzle-label';
+bedHeading.className = 'bed-label';
+for (const heading of [bedHeading,nozzleHeading]) heading.append(document.createElement('small'));
+const servicePanels = [];
+for (const [key,label,path] of [
+  ['calibration',t("Calibration"),'M4 12h5m6 0h5M12 4v5m0 6v5M12 5a7 7 0 1 0 7 7 7 7 0 0 0-7-7'],
+  ['timer',t("Auto shutdown"),'M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9M12 7v5l4 2']
+]) {
+  const panel = document.createElement('details'), title = document.createElement('summary');
+  panel.className = 'panel service-panel';
+  panel.id = key+'Panel';
+  title.className = 'panel-title';
+  const icon = manualTitle.querySelector('svg').cloneNode(true);
+  icon.querySelector('path').setAttribute('d',path);
+  const meta = document.createElement('small');
+  title.append(icon,label,meta);
+  panel.append(title);
+  panel.ontoggle = () => {
+    if (display.monitorLayout !== 'camera') return;
+    try {localStorage.setItem(panelKey(panel.id),panel.open ? 'open' : 'closed');} catch {}
+    renderControlPanels();
+  };
+  panel.onclick = manualBody.onclick;
+  servicePanels.push({key,panel,meta,group:manualBody.querySelector('[data-group="'+key+'"]')});
+
+}
+function canEditNozzle() {
+  return !printingNow && el('nozzleCards').hidden && Boolean(manual?.groups.includes('nozzleHeat'));
+}
+// Hide shortcuts after the click, so a collapsing row never moves a button under the pointer.
+function showHeaterPresets(field) {
+  for (const [input,group] of [[nozzleInput,heatControls],[el('bedTempInput'),el('bedTempForm')]]) {
+    const open = input === field && !input.disabled;
+    group.classList.toggle('show-presets',open);
+    if (open) input.setAttribute('aria-details',input.getAttribute('aria-controls'));
+    else input.removeAttribute('aria-details');
+  }
+}
+function heaterFocus(event) {
+  if (display.monitorLayout !== 'camera') return;
+  const target = event.target;
+  if (target.closest('.bed-presets') && event.type === 'focusin') return;
+  const field = target === nozzleInput || target === el('bedTempInput') ? target : null;
+  if (field || (event.type === 'click' && heaters.querySelector('.show-presets'))) showHeaterPresets(field);
+}
+document.addEventListener('click',heaterFocus,true);
+document.addEventListener('focusin',heaterFocus);
+document.addEventListener('keyup',event=>{
+  if (display.monitorLayout !== 'camera') return;
+  if (event.key === 'Escape' || (event.key === 'Tab' && !document.activeElement.closest('.bed-presets,#heatTarget,#bedTempInput')))
+    showHeaterPresets(null);
+});
+function mountControlPanels(modern) {
+  const form = el('bedTempForm');
+  form.hidden = modern;
+  delete form.dataset.device;
+  el('applyBedTemp').textContent = modern ? t("Heat") : t("Apply");
+  el('bedTempOff').textContent = modern ? t("Off") : t("Turn off");
+  if (modern) {
+    classicTarget.replaceWith(nozzleInput);
+    heatControls.append(nozzlePresets);
+    showHeaterPresets(null);
+    nozzleInput.setAttribute('aria-controls','nozzlePresets');
+    el('bedTempInput').setAttribute('aria-controls','bedPresets');
+    for (const [field,group,apply] of [[nozzleInput,heatControls,nozzleApply],[el('bedTempInput'),form,el('applyBedTemp')]]) {
+      if (el(field.id+'Error')) continue;
+      const error = document.createElement('small');
+      error.id = field.id+'Error';
+      error.className = 'heater-error';
+      error.hidden = true;
+      error.setAttribute('role','status');
+      field.setAttribute('aria-describedby',error.id);
+      group.append(error);
+      // Enter finishes editing. Require a separate action to start heating.
+      field.onkeydown = event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        if (!event.repeat && !apply.disabled) {
+          showHeaterPresets(null);
+          apply.focus();
+        }
+      };
+    }
+    el('bedTempInput').oninput = updateBedButton;
+    bedReadout.append(el('bed'),' ',el('bedTarget'));
+    bedEdit.replaceWith(bedReadout);
+    manualBody.querySelector('[data-group="filament"]').before(heaters);
+    heaters.append(nozzleHeading,heatControls,heatResult,bedHeading,form);
+  } else {
+    showHeaterPresets(null);
+    const bedInput = el('bedTempInput');
+    bedInput.removeAttribute('aria-controls');
+    if (el('bedTempInputError')) {
+      el('bedTempInputError').remove();
+      bedInput.oninput = bedInput.onkeydown = null;
+      bedInput.removeAttribute('aria-invalid');
+      bedInput.removeAttribute('aria-describedby');
+    }
+    nozzleInput.replaceWith(classicTarget);
+    nozzlePresets.remove();
+    bedEdit.replaceChildren(el('bed'),' ',el('bedTarget'),bedEdit.querySelector('svg'));
+    bedReadout.replaceWith(bedEdit);
+    el('bedTempDialog').append(form);
+    heaters.remove();
+    readingsRange.hidden = true;
+  }
+  for (const {key,group,panel} of servicePanels) {
+    if (modern) {
+      panel.append(group);
+      panel.open = savedPanel(panel.id) ?? false;
+    } else manualBody.append(group);
+  }
+  if (modern) {
+    serviceDeck.prepend(manualSection);
+    restoreWorkspace();
+
+  } else {
+    el('filamentTitle').after(heatControls);
+    serviceDeck.remove();
+    el('singleNozzle').append(el('nozzleDetail'));
+  }
+}
+function renderControlPanels() {
+  const key = manualSection.dataset.command || '';
+  const message = el('manualActivity');
+  const feedback = message.textContent;
+  const timer = el('manualTimer');
+  const canHeat = canEditNozzle();
+  heatControls.hidden = nozzleHeading.hidden = !canHeat;
+  if (canHeat) refreshNozzleEditor();
+  bedHeading.hidden = !lastBedControl || printingNow;
+  heaters.hidden = !canHeat && bedHeading.hidden;
+  heatResult.textContent = key.startsWith('heat') && canHeat ? feedback : '';
+
+  for (const item of servicePanels) {
+    const {panel,meta,group} = item;
+    panel.hidden = !manual || group.hidden || printingNow;
+    if (panel.hidden) continue;
+    const match = item.key === 'timer' ? key.startsWith('timer') : Object.hasOwn(calibrationLabels,key);
+    let summary = '';
+    if (item.key === 'timer' && !panel.open && manual.timerValue)
+      summary = [...timer.options].find(o=>o.value === manual.timerValue)?.textContent || '';
+    if (item.key === 'calibration' && !panel.open) summary = el('calibrationMessage').textContent;
+    meta.textContent = match && feedback ? feedback : summary;
+  }
+  if (/^(heat|timer|level|shaper)/.test(key)) message.textContent = '';
+  manualSection.hidden = heaters.hidden && !manual?.groups.some(group =>
+    group === 'motion' || group === 'filament' || (group === 'clear' && manual.errorCode));
+  drawInlinePlots();
+}
+// A temporary wide view never changes which sections the user normally keeps open.
+function panelIcon(button,path) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns,'svg'), stroke = document.createElementNS(ns,'path');
+  svg.setAttribute('viewBox','0 0 24 24');
+  svg.setAttribute('aria-hidden','true');
+  stroke.setAttribute('d',path);
+  svg.append(stroke);
+  button.replaceChildren(svg);
+}
+const workspaceButtons = new Map();
+function setFocusPanel(id) {
+  const root = el('monitor');
+  const previous = root.dataset.focus;
+  if (previous && previous !== id) el(previous).open = savedPanel(previous);
+  if (previous === 'files-section' && monitorMain.dataset.temporary && previous !== id) {
+    monitorMain.setAttribute('data-omitted','');
+    delete monitorMain.dataset.temporary;
+  }
+  if (id) root.dataset.focus = id;
+  else delete root.dataset.focus;
+  for (const [key,button] of workspaceButtons) {
+    button.setAttribute('aria-pressed',String(key === id));
+    button.title = key === id ? t("Restore layout") + ' (Esc)' : t("Expand panel");
+    button.setAttribute('aria-label',button.title);
+    panelIcon(button,key === id ? 'M9 3v6H3m12-6v6h6M3 15h6v6m6 0v-6h6' : 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6');
+  }
+}
+for (const id of ['readingsPanel','files-section']) {
+  const panel = el(id), button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'workspace-toggle';
+  button.title = t("Expand panel");
+  button.setAttribute('aria-controls',id);
+  button.onclick = event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (el('monitor').dataset.focus === id) setFocusPanel('');
+    else {
+      panel.open = true;
+      setFocusPanel(id);
+      panel.scrollIntoView({block:'nearest'});
+    }
+  };
+  panel.addEventListener('toggle',()=>{
+    if (!panel.open && el('monitor').dataset.focus === id) setFocusPanel('');
+  });
+  panel.querySelector('summary .foldable-title').after(button);
+  workspaceButtons.set(id,button);
+}
+document.addEventListener('keydown',event=>{
+  if (event.key === 'Escape' && el('monitor').dataset.focus && !document.querySelector('dialog[open]')) setFocusPanel('');
+});
+const cameraFold = document.createElement('button');
+cameraFold.id = 'cameraFold';
+cameraFold.type = 'button';
+cameraFold.setAttribute('aria-controls','cameraImage');
+cameraFold.title = t("Camera");
+el('camera').append(cameraFold);
+function foldStream(folded) {
+  el('camera').toggleAttribute('data-folded',folded);
+  panelIcon(cameraFold,folded ? 'M5 9l7 7 7-7' : 'M5 15l7-7 7 7');
+  cameraFold.setAttribute('aria-expanded',String(!folded));
+}
+cameraFold.onclick = () => {
+  const folded = !el('camera').hasAttribute('data-folded');
+  foldStream(folded);
+  try {localStorage.setItem(panelKey('cameraFold'),folded ? 'closed' : 'open');} catch {}
+};
+const editor = el('workspaceEditor');
+const editorButton = el('editWorkspace');
+panelIcon(editorButton,'M3 4h18v16H3zM13 4v16M3 10h10m0 4h8');
+const workspaceColumns = [el('jobPanel'),sidebar];
+const workspaceLists = [el('workspaceLeft'),el('workspaceRight')];
+const blocks = {
+  job:[t("Print job"),[el('job')]],
+  camera:[t("Camera"),[el('cameraBar'),el('camera')],'cameraFold'],
+  files:[t("Printer Files"),[monitorMain],'files-section'],
+  manual:[t("Manual control"),[serviceDeck],'manualPanel'],
+  readings:[t("Readings"),[el('readingsPanel')],'readingsPanel'],
+  materials:[t("Materials"),[el('materials')]],
+  calibration:[t("Calibration"),[servicePanels[0].panel],'calibrationPanel'],
+  timer:[t("Auto shutdown"),[servicePanels[1].panel],'timerPanel'],
+  native:[t("Printer page"),[nativePage]],
+  details:[t("Printer details"),[el('printerDetails')],'printerDetails']
+};
+function defaultWorkspace() {
+  return {columns:[['job','camera','files'],['manual','readings','materials','calibration','timer','native','details']],width:62,hidden:[]};
+}
+function workspaceDevice() {
+  return selectedPrinter || fleetPrinters.find(printer=>printer.current)?.host || '';
+}
+function workspaceKey() {
+  return 'ff-workspace:1:' + encodeURIComponent(workspaceDevice());
+}
+function readWorkspace() {
+  const fallback = defaultWorkspace();
+  if (!workspaceDevice()) return fallback;
+  try {
+    const saved = JSON.parse(localStorage.getItem(workspaceKey()));
+    const valid = id=>typeof id === 'string' && Object.hasOwn(blocks,id);
+    if (!Array.isArray(saved?.columns) || saved.columns.length !== 2 ||
+        !saved.columns.every(col=>Array.isArray(col) && col.every(valid)) ||
+        !Array.isArray(saved.hidden) || !saved.hidden.every(valid) ||
+        !Number.isInteger(saved.width) || saved.width < 32 || saved.width > 68) return fallback;
+    const ids = saved.columns.flat();
+    if (new Set(ids).size !== ids.length) return fallback;
+    fallback.columns.forEach((col,i)=>saved.columns[i].push(...col.filter(id=>!ids.includes(id))));
+    return saved;
+  } catch {return fallback;}
+}
+let workspaceHost = null, draft = null, dragging = null;
+function mountWorkspace() {
+  el('monitor').setAttribute('data-workspace','');
+  workspaceColumns.forEach(node=>node.classList.add('workspace-column'));
+  el('jobPanel').removeAttribute('aria-labelledby');
+  el('job').setAttribute('aria-labelledby','job-title');
+  editorButton.hidden = view !== 'monitor' || el('monitor').hidden;
+  syncWorkspace();
+}
+function syncWorkspace() {
+  const host = workspaceDevice();
+  editorButton.disabled = !host;
+  if (editor.open && ['error','offline'].includes(root.dataset.phase) && draft?.phase !== root.dataset.phase) editor.close();
+  const root = el('monitor');
+  if (host === workspaceHost) return;
+  if (editor.open) editor.close();
+  workspaceHost = host;
+  const layout = readWorkspace();
+  root.style.setProperty('--left-share',layout.width+'%');
+  layout.columns.forEach((col,i)=>{
+    const parent = workspaceColumns[i];
+    for (const id of col) for (const node of blocks[id][1]) {
+      node.dataset.block = id;
+      node.toggleAttribute('data-omitted',layout.hidden.includes(id));
+      if (node.parentNode !== parent) parent.append(node);
+    }
+    // CSS order also works when the camera is streaming, without restarting its image.
+    col.forEach((id,index)=>blocks[id][1].forEach(node=>node.style.setProperty('--block-order',index+i*20)));
+  });
+  // Let one column occupy the full width when the other has been emptied.
+  const empty = layout.columns.map(col=>col.every(id=>layout.hidden.includes(id) && id !== 'job'));
+  workspaceColumns.forEach((column,i)=>column.toggleAttribute('data-empty',empty[i]));
+  root.toggleAttribute('data-single',empty.some(Boolean));
+  if (mountedLayout === 'camera') {
+    restoreWorkspace();
+    for (const id of ['manualPanel','printerDetails','calibrationPanel','timerPanel'])
+      el(id).open = !(id === 'manualPanel' && printingNow) && Boolean(savedPanel(id));
+  }
+}
+function unmountWorkspace() {
+  workspaceHost = null;
+  if (editor.open) editor.close();
+  editorButton.hidden = true;
+  const root = el('monitor');
+  root.removeAttribute('data-workspace');
+  el('jobPanel').setAttribute('aria-labelledby','job-title');
+  el('job').removeAttribute('aria-labelledby');
+  root.removeAttribute('data-single');
+  workspaceColumns.forEach(node=>node.removeAttribute('data-empty'));
+  root.style.removeProperty('--left-share');
+  workspaceColumns.forEach(node=>node.classList.remove('workspace-column'));
+  for (const [,nodes] of Object.values(blocks)) for (const node of nodes) {
+    node.removeAttribute('data-omitted');
+    node.removeAttribute('data-block');
+    node.style.removeProperty('--block-order');
+  }
+  for (const {panel} of servicePanels) panel.remove();
+  sidebar.append(el('printerDetails'));
+}
+function updateSplit(value) {
+  draft.width = Math.min(68,Math.max(32,Math.round(value)));
+  el('workspaceWidth').value = draft.width;
+  el('leftShare').textContent = draft.width+'%';
+  el('rightShare').textContent = (100-draft.width)+'%';
+  el('workspaceLists').style.setProperty('--split',draft.width+'%');
+}
+function moveBlock(id,to,index,action) {
+  const from = draft.columns.find(col=>col.includes(id));
+  from.splice(from.indexOf(id),1);
+  draft.columns[to].splice(index,0,id);
+  drawEditor();
+  const row = editor.querySelector('[data-item="'+id+'"]');
+  (row.querySelector('[data-action="'+action+'"]:enabled') || row).focus({preventScroll:true});
+  row.scrollIntoView({block:'nearest'});
+}
+function drawEditor() {
+  updateSplit(draft.width);
+  draft.columns.forEach((col,i)=>{
+    const list = workspaceLists[i];
+    list.replaceChildren();
+    col.forEach((id,index)=>{
+      const [name,,fold] = blocks[id], visible = !draft.hidden.includes(id);
+      const row = document.createElement('div');
+      row.dataset.item = id;
+      row.tabIndex = -1;
+      row.className = 'layout-row';
+      row.toggleAttribute('data-muted',!visible);
+      const title = document.createElement('strong');
+      title.textContent = name;
+      title.title = name;
+      title.draggable = true;
+      title.ondragstart = event=>{
+        dragging = id;
+        event.dataTransfer.setData('text/plain',id);
+        event.dataTransfer.effectAllowed = 'move';
+        row.classList.add('moving');
+      };
+      title.ondragend = clearDrop;
+      row.append(title);
+      const tools = document.createElement('div');
+      row.append(tools);
+      function add(action,label,path,handler,disabled=false,pressed=null) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.action = action;
+        button.title = label;
+        button.setAttribute('aria-label',name+' · '+label);
+        if (pressed !== null) button.setAttribute('aria-pressed',String(pressed));
+        button.disabled = disabled;
+        panelIcon(button,path);
+        button.onclick = handler;
+        tools.append(button);
+      }
+      function toggle(action) {
+        if (action === 'fold') draft.folds[id] = !draft.folds[id];
+        else draft.hidden = visible ? [...draft.hidden,id] : draft.hidden.filter(key=>key!==id);
+        drawEditor();
+        list.children[index].querySelector('[data-action="'+action+'"]').focus({preventScroll:true});
+      }
+      add('up',t("Move up"),'M5 15l7-7 7 7',()=>moveBlock(id,i,index-1,'up'),!index);
+      add('down',t("Move down"),'M5 9l7 7 7-7',()=>moveBlock(id,i,index+1,'down'),index===col.length-1);
+      add('switch',t("Switch column"),i?'M20 12H4m7-7-7 7 7 7':'M4 12h16m-7-7 7 7-7 7',
+        ()=>moveBlock(id,1-i,index,'switch'));
+      if (fold) add('fold',t("Start collapsed"),draft.folds[id]?'M4 5h16M4 19h16M8 10l4 4 4-4':'M4 5h16M4 19h16M8 14l4-4 4 4',
+        ()=>toggle('fold'),!visible,draft.folds[id]);
+      add('show',t("Show block"),'M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0'+(visible?'':'M3 3l18 18'),
+        ()=>toggle('show'),false,visible);
+      list.append(row);
+    });
+  });
+}
+function clearDrop() {
+  dragging = null;
+  for (const node of editor.querySelectorAll('.moving,.insert-before,.insert-last'))
+    node.classList.remove('moving','insert-before','insert-last');
+}
+workspaceLists.forEach((list,i)=>{
+  function before(event) {
+    return [...list.children].find(row=>{
+      const rect = row.getBoundingClientRect();
+      return row.dataset.item !== dragging && event.clientY < rect.top + rect.height/2;
+    });
+  }
+  list.ondragover = event=>{
+    if (!dragging) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    for (const node of editor.querySelectorAll('.insert-before,.insert-last')) node.classList.remove('insert-before','insert-last');
+    const row = before(event);
+    if (row) row.classList.add('insert-before');
+    else list.classList.add('insert-last');
+  };
+  list.ondrop = event=>{
+    if (!dragging) return;
+    event.preventDefault();
+    const id = dragging, row = before(event);
+    const index = row ? draft.columns[i].filter(key=>key!==id).indexOf(row.dataset.item) : draft.columns[i].length;
+    clearDrop();
+    moveBlock(id,i,index,'switch');
+  };
+});
+el('workspaceWidth').oninput = event=>updateSplit(Number(event.target.value));
+const divider = el('workspaceDivider');
+divider.title = t("Column width");
+divider.onpointerdown = event=>{
+  if (event.button !== 0) return;
+  event.preventDefault();
+  divider.setPointerCapture(event.pointerId);
+};
+divider.onpointermove = event=>{
+  if (!divider.hasPointerCapture(event.pointerId)) return;
+  const box = el('workspaceLists').getBoundingClientRect();
+  updateSplit(100*(event.clientX-box.left)/box.width);
+};
+function startDraft(reset) {
+  draft = reset ? defaultWorkspace() : readWorkspace();
+  draft.device = workspaceDevice();
+  draft.active = printingNow;
+  draft.phase = el('monitor').dataset.phase;
+  draft.folds = {};
+  for (const [id,[,,fold]] of Object.entries(blocks)) if (fold) {
+    draft.folds[id] = reset ? ['files','timer','calibration','details'].includes(id) :
+      !(savedPanel(fold) ?? (id === 'camera'));
+  }
+  draft.reset = reset;
+  el('workspaceError').hidden = true;
+  drawEditor();
+}
+editorButton.onclick = ()=>{
+  if (!workspaceDevice() || display.monitorLayout !== 'camera') return;
+  setFocusPanel('');
+  startDraft(false);
+  el('workspacePrinter').textContent = currentPrinterIdentity();
+  editor.showModal();
+};
+editor.onclose = ()=>{clearDrop();if (!editor.open) draft=null;};
+el('workspaceReset').onclick = ()=>startDraft(true);
+el('workspaceCancel').onclick = ()=>editor.close();
+el('workspaceSave').onclick = ()=>{
+  if (!draft || draft.device !== workspaceDevice() || draft.active !== printingNow) return editor.close();
+  const {columns,width,hidden,folds} = draft;
+  try {
+    localStorage.setItem(workspaceKey(),JSON.stringify({columns,width,hidden}));
+    for (const [id,collapsed] of Object.entries(folds)) {
+      const key = panelKey(blocks[id][2]);
+      localStorage.setItem(key,collapsed?'closed':'open');
+    }
+    if (draft.reset) for (const {detail} of readingPlots.values()) {
+      for (const active of [false,true]) localStorage.setItem(panelKey(detail.id,active),'closed');
+    }
+    if (draft.reset) for (const id of ['cameraFold','readingsPanel','files-section']) {
+      const other = panelKey(id,!printingNow);
+      localStorage.setItem(other,id==='files-section'?'closed':'open');
+    }
+  } catch {
+    el('workspaceError').textContent = t("Could not save the settings.");
+    el('workspaceError').hidden = false;
+    return;
+  }
+  editor.close();
+  workspaceHost = null;
+  syncWorkspace();
+  syncCameraView();
+  scheduleFit();
+  drawChart();
+};
+
+function restoreWorkspace() {
+  setFocusPanel('');
+  foldStream(savedPanel('cameraFold') === false);
+  for (const id of ['readingsPanel','files-section']) el(id).open = savedPanel(id);
+  for (const item of readingPlots.values()) item.open = Boolean(savedPanel(item.detail.id));
+}
+applyMonitorLayout();
 function updateActions(data, preserveManual = false) {
-  manualMotion = data.state === 'HOMING' ? t("Homing…") : data.state === 'MOVING' ? t("Moving…") : '';
+  const moving = data.state === 'MOVING' || data.sensors?.moveMode === 'MOVING';
+  manualMotion = data.state === 'HOMING' ? t("Homing…") : moving && data.state !== 'CALIBRATING' ? t("Moving…") : '';
   calibration = preserveManual && ['waiting','running','checking','unavailable'].includes(calibration?.phase)
     ? {...calibration, phase:'unavailable'} : data.calibration || null;
   manual = preserveManual && manual
     ? {...manual, position: null, allowed: [], filamentNeedsHeat: false, description: 'Unavailable · Waiting for current printer readings'}
     : data.manual || null;
+  if (manual && (moving || ['waiting','running','checking'].includes(calibration?.phase))) {
+    manual = {...manual, allowed:manual.allowed.filter(key => key === 'heat0')};
+  }
+  if (!data.state || data.active) manualHomeRequired = false;
+  observeMotion(data);
   renderManual();
   const state = data.state || '';
   const stale = typeof readingAge === 'function' && typeof maxReadingAge === 'number'
     && data.observedAt != null && readingAge(data.observedAt) > maxReadingAge;
-  observedJob = data.active && data.jobControls && !stale ? data.jobToken || '' : '';
+  observedJob = data.active && data.jobControls && !stale && !['3','4'].includes(data.family)
+    && state !== 'PAUSING' ? data.jobToken || '' : '';
   const paused = observedJob && state === 'PAUSED';
   const running = observedJob && !paused && state !== 'PAUSING';
   el('pausePrint').hidden = !running;
@@ -3802,10 +5252,11 @@ function updateActions(data, preserveManual = false) {
   const controlHint = el('jobControlHint');
   if (controlHint) {
     let hint = '';
-    if (data.active && !observedJob) {
+    if (state === 'PAUSING' && !stale) hint = t("Waiting for pause confirmation…");
+    else if (data.active && !observedJob) {
       if (stale) hint = t("Readings delayed — refresh before controlling the print.");
-      else if (!data.jobControls) hint = t("CheckCode required for job controls.");
-      else if (state === 'PAUSING') hint = t("Waiting for pause confirmation…");
+      else if (['3','4'].includes(data.family)) hint = t("Job controls") + ' · ' + t("Not supported");
+      else if (!data.jobControls && data.family) hint = t("CheckCode required for job controls.");
     }
     controlHint.textContent = hint;
     controlHint.hidden = !hint;
@@ -3894,12 +5345,14 @@ function syncPrintConfirmState() {
   const age = readingAge(lastObservation);
   const stale = !statusAvailable || age == null || age > maxReadingAge;
   const changed = selectedFile?.serial && selectedFile.serial !== lastStatusSerial;
-  const blocked = printPending || creatorMissing || missingRequired || noneSelected || stale || Boolean(changed);
+  const busy = !jobReady;
+  const blocked = busy || printPending || creatorMissing || missingRequired || noneSelected || stale || Boolean(changed);
   el('confirmPrint').disabled = blocked;
   if (hint) {
     let message = '';
     if (stale) message = t("Readings delayed — refresh before starting a print.");
     else if (changed) message = t("The selected printer changed. Refresh its status and try again.");
+    else if (busy) message = t("The printer must be idle.");
     else if (noMatch) message = t("No loaded slot matches the required material.");
     else if (missingRequired || noneSelected) message = t("Select a matching loaded slot for each required filament.");
     if (hint.textContent !== message) hint.textContent = message;
@@ -4072,11 +5525,13 @@ function selectCatalogFile(file) {
   const print = el('printSelected');
   print.hidden = !printOptions?.family;
   const unsupported = file && printOptions?.family === 'creator' && !file.name.toLowerCase().endsWith('.3mf');
-  print.disabled = !file || file.canPrint === false || !printOptions?.family || el('refresh').disabled || Boolean(unsupported);
+  print.disabled = !jobReady || !file || file.canPrint === false || !printOptions?.family || el('refresh').disabled || Boolean(unsupported);
   const selection = el('fileSelection');
   selection.hidden = !printOptions?.family;
   selection.textContent = file?.canPrint === false ? t("The file is unavailable or cannot be identified on this printer.")
     : unsupported ? t("Creator repeat printing requires a .3mf.")
+    : file && !jobReady ? (statusAvailable && readingAge(lastObservation) <= maxReadingAge
+      ? t("The printer must be idle.") : t("Readings delayed — refresh before starting a print."))
     : file ? t("Selected · {file}", {file:file.name}) : t("Select a file to print.");
   for (const card of el('files').querySelectorAll('button[data-file-id]'))
     card.setAttribute('aria-pressed', String(card.dataset.fileId === file?.id));
@@ -4128,6 +5583,9 @@ function catalogPageSize() {
   const columns = getComputedStyle(fileGrid).gridTemplateColumns.split(' ').length;
   const cardWidth = fileGrid.clientWidth / Math.max(1,columns);
   const rowHeight = 62 + (display.previews ? cardWidth / 1.65 : 0);
+  if (display.monitorLayout === 'camera' && fileGrid.style.getPropertyValue('--list-height')) {
+    return columns * Math.max(1,Math.ceil(fileGrid.clientHeight / rowHeight));
+  }
   const rows = Math.max(1,Math.min(6,Math.floor((innerHeight - 250) / rowHeight)));
   return columns * rows;
 }
@@ -4153,7 +5611,14 @@ function renderFiles(nextPageSize = catalogPageSize()) {
   el('pageTotal').textContent = pageCount;
   el('pageTotal').setAttribute('aria-label', t("Total pages: {count}", {count:pageCount}));
   const entries = matching.slice(page * pageSize, (page + 1) * pageSize).map(file => ({file, ...fileCard(file)}));
+  const modern = display.monitorLayout === 'camera';
+  const anchor = modern && fileGrid.contains(document.activeElement) ? document.activeElement.dataset.fileId : null;
+  const scroll = fileGrid.scrollTop;
   fileGrid.replaceChildren(...entries.map(entry => entry.card));
+  if (modern) {
+    fileGrid.scrollTop = scroll;
+    if (anchor) entries.find(entry=>entry.card.dataset.fileId === anchor)?.card.focus({preventScroll:true});
+  }
   selectCatalogFile(entries.find(entry => entry.file.id === selectedCatalogFile?.id)?.file || null);
   if (display.previews) loadPreviews(entries, version);
 }
@@ -4162,6 +5627,33 @@ function resizeCatalog() {
   const size = catalogPageSize();
   if (size !== pageSize) renderFiles(size);
 }
+// Measure from a common top, excluding the list itself to prevent resize feedback.
+function fitCatalog() {
+  const root = el('monitor');
+  if (display.monitorLayout !== 'camera' || !matchMedia('(min-width:821px)').matches) {
+    fileGrid.style.removeProperty('--list-height');
+    return;
+  }
+  if (!fileGrid.clientWidth) return;
+  const top = root.getBoundingClientRect().top + scrollY;
+  const available = Math.max(240,innerHeight - top - 12);
+  const column = monitorMain.parentElement;
+  const other = column === sidebar ? el('jobPanel') : sidebar;
+  const target = root.dataset.focus ? available : Math.max(available,Math.min(other.offsetHeight,available + 260));
+  const fixed = (root.dataset.focus ? el('files-section').getBoundingClientRect().bottom - root.getBoundingClientRect().top
+    : column.offsetHeight) - fileGrid.offsetHeight;
+  const height = Math.max(display.previews ? 196 : 96,Math.floor(target - fixed)) + 'px';
+  if (height !== fileGrid.style.getPropertyValue('--list-height')) fileGrid.style.setProperty('--list-height',height);
+}
+let fitFrame;
+function scheduleFit() {
+  cancelAnimationFrame(fitFrame);
+  fitFrame = requestAnimationFrame(fitCatalog);
+}
+const workspaceResize = new ResizeObserver(scheduleFit);
+for (const node of [sidebar,el('jobPanel'),el('readingsPanel'),el('files-section'),el('pager'),el('camera'),el('job')])
+  workspaceResize.observe(node);
+window.addEventListener('resize',scheduleFit);
 new ResizeObserver(resizeCatalog).observe(fileGrid);
 window.addEventListener('resize',resizeCatalog);
 
@@ -4233,6 +5725,11 @@ el('uploadFileForm').onsubmit = async event => {
   const file = uploadFileInput.files[0];
   const name = uploadFileName.value.trim();
   if (!file || !name || !printOptions?.upload) return;
+  if (!jobReady || !statusAvailable || readingAge(lastObservation) > maxReadingAge) {
+    uploadFileMessage.textContent = !statusAvailable || readingAge(lastObservation) > maxReadingAge
+      ? t("Readings delayed — refresh before starting a print.") : t("The printer must be idle.");
+    return;
+  }
   const destination = uploadFileDialog.dataset.printer;
   if (!catalogMatchesPrinter(destination)) {
     uploadFileMessage.textContent = t("Check the selected printer.");
@@ -4334,7 +5831,7 @@ function formatPrinters(printers) {
 }
 
 const fleetToggle = el('fleetToggle');
-let fleetPrinters = [];
+
 let nextFleetExpiry = Infinity;
 let telemetryFailure = '';
 let statusAvailable = false;
@@ -4427,6 +5924,11 @@ function jobPage(item, {reprint, hash = 'monitor'} = {}) {
 
 function showFleetFiles() {
   const section = el('files-section');
+  if (monitorMain.hasAttribute('data-omitted')) {
+    monitorMain.removeAttribute('data-omitted');
+    setFocusPanel('files-section');
+    monitorMain.dataset.temporary = 'true';
+  }
   section.open = true;
   section.scrollIntoView({block:'start'});
   section.querySelector('summary').focus({preventScroll:true});
@@ -4478,9 +5980,8 @@ function jobCameraSource(item) {
   if (item.managedCamera) return 'managed';
   try {
     const configKey = item.current ? cameraStorageKey : 'flashforge-device-tab-camera-/' + item.host + '/';
-    const configured = localStorage.getItem(configKey);
-    const url = new URL(configured || item.cameraUrl);
-    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+    const pref = cameraPreference(configKey);
+    return pref.mode === 'custom' ? validStream(pref.url) : validStream(item.cameraUrl, item.host);
   } catch {}
   return '';
 }
@@ -4660,11 +6161,21 @@ async function runJobTileAction(tile, action) {
   }
 }
 
-async function confirmBedClear(tile) {
+el('monitorClear').onclick = async () => {
+  const button = el('monitorClear');
+  const printer = fleetPrinters.find(item => item.current);
+  updateMonitorContext();
+  if (button.hidden || button.disabled || !printer || (selectedPrinter && printer.host !== selectedPrinter)) return;
+  const status = el('actionStatus');
+  status.hidden = false;
+  await confirmBedClear({item:printer}, button, status);
+  status.hidden = !status.textContent;
+  updateMonitorContext();
+};
+async function confirmBedClear(tile, button = tile.node.querySelector('[data-clear-bed]'),
+                              status = tile.node.querySelector('[data-job-result]')) {
   const item = tile.item;
   if (tile.confirmingBed || fleetDelayed(item) || !waitingForPartRemoval(item)) return;
-  const button = tile.node.querySelector('[data-clear-bed]');
-  const status = tile.node.querySelector('[data-job-result]');
   tile.confirmingBed = true;
   button.disabled = true;
   status.textContent = t("Saving…");
@@ -4919,10 +6430,12 @@ function applyView() {
   const changed = telemetryFailure === 'profile';
   const showFleet = !changed && hasPrinters && view === 'fleet';
   const showMonitor = !changed && (hasPrinters || statusAvailable) && view === 'monitor';
+  if (destinationData) updateDestination(destinationData);
   const showHistory = view === 'history';
   updateJobLink();
   const current = fleetPrinters.find(item => item.current);
   el('status').hidden = !showMonitor;
+  updateMonitorContext();
   if (!showMonitor || !statusAvailable) el('errorNotice').hidden = true;
   el('monitorHistory').hidden = !showMonitor || !current;
   el('jobs').hidden = !showFleet;
@@ -4943,6 +6456,7 @@ function applyView() {
   el('history').hidden = !showHistory;
   if (showHistory) el('history').open = true;
   for (const id of ['monitor','printerTools','files-section']) el(id).hidden = !showMonitor;
+  el('editWorkspace').hidden = !showMonitor || display.monitorLayout !== 'camera';
   if (showFleet) renderJobs();
   else stopJobCameras();
   syncCameraView();
@@ -5536,10 +7050,18 @@ function fillDisplay(prefs,cameras) {
   el('displayPreviews').checked = prefs.previews;
   el('displayMonitorChart').checked = prefs.monitorChart;
   el('displayChartLayout').value = prefs.chartLayout;
+  updateChartSettings();
   for (const choice of chartChoices) choice.checked = prefs.chartLines.includes(choice.dataset.chartChoice);
   el('settingsForm').elements.namedItem('displayFleetCameras').value = cameras;
   el('displayFleetWaitForRemoval').checked = prefs.fleetWaitForRemoval;
 }
+function updateChartSettings() {
+  const modern = el('settingsForm').elements.namedItem('displayMonitorLayout').value === 'camera';
+  el('displayChartLayout').closest('label').hidden = modern;
+  el('displayMonitorChart').parentElement.firstChild.textContent = modern ? t("Reading charts") : t("Temperatures");
+}
+for (const radio of document.querySelectorAll('[name="displayMonitorLayout"]'))
+  radio.addEventListener('change',updateChartSettings);
 el('resetDisplay').onclick = () => {
   fillDisplay({...defaults,fleetWaitForRemoval:el('displayFleetWaitForRemoval').checked},el('settingsForm').elements.namedItem('displayFleetCameras').value);
   el('settingsSaveStatus').textContent = t("Reset appearance") + ' · ' + t("Save");
@@ -5771,7 +7293,7 @@ startSetup();
 let nextPanelPoll = 0;
 setInterval(() => {
   const now = performance.now();
-  if (Date.now() < fastMotionPollUntil || manual?.checkingPosition || manual?.releaseHoming || now >= nextPanelPoll) {
+  if (pendingMotion || Date.now() < fastMotionPollUntil || manual?.checkingPosition || manual?.releaseHoming || now >= nextPanelPoll) {
     nextPanelPoll = now + 5000;
     updateStatus();
   }
@@ -5887,7 +7409,7 @@ save.onclick = () => {
 
 STATES = {
     "READY": "Ready", "IDLE": "Ready", "BUSY": "Busy",
-    "CALIBRATING": "Calibrating",
+    "CALIBRATING": "Calibrating", "HOMING": "Homing…", "MOVING": "Moving…",
     "PRINTING": "Printing", "BUILDING": "Printing", "BUILDING_FROM_SD": "Printing",
     "PAUSED": "Paused", "ERROR": "Error",
     "COMPLETED": "Completed", "BUILDING_COMPLETED": "Completed",
@@ -6446,6 +7968,10 @@ def printer_error_code(detail):
     return "" if code in (None, "", 0, "0") else code
 
 
+# M104 takes an integer target. Classic offers a subset as shortcuts.
+NOZZLE_TARGETS = range(180, 281)
+
+
 def manual_controls(detail, state, tcp_model="", nozzle=None, *, tcp_idle_after_cancel=False):
     tcp = manual_family(tcp_model)
     pid = detail.get("pid")
@@ -6488,7 +8014,7 @@ def manual_controls(detail, state, tcp_model="", nozzle=None, *, tcp_idle_after_
     if idle and "nozzleHeat" in groups:
         allowed.append("heat0")
         if not error:
-            allowed.extend(f"heat{temp}" for temp in range(180, 281, 20))
+            allowed.extend(f"heat{temp}" for temp in NOZZLE_TARGETS)
     if idle:
         if error:
             if ad5x_manual:
@@ -6719,8 +8245,7 @@ def stationary_check_seconds(position):
     return 2 if at_5m_final_park(position) else 10
 
 
-def checked_manual_target(key, position, volume, family):
-    axis = key[0].upper()
+def manual_bounds(axis, volume, family):
     index = "XYZ".index(axis)
     nominal = MANUAL_TRAVEL[family][index]
     reported = volume[index] if volume and len(volume) == 3 else None
@@ -6733,6 +8258,12 @@ def checked_manual_target(key, position, volume, family):
         # The stock Adventurer 3, 4 and 5M printing envelopes have a centered XY origin.
         maximum /= 2
         minimum = -maximum
+    return minimum, maximum
+
+
+def checked_manual_target(key, position, volume, family):
+    axis = key[0].upper()
+    minimum, maximum = manual_bounds(axis, volume, family)
     target = position + int(key[1:])
     # A 5M can report X/Y a few hundredths past its nominal home coordinate.
     if family == "5m" and axis in "XY" and minimum < position < maximum:
@@ -6743,6 +8274,28 @@ def checked_manual_target(key, position, volume, family):
     if not minimum <= target <= maximum:
         raise ManualTravelLimit(f"{axis} move exceeds the axis travel limits ({minimum:g} to {maximum:g} mm).")
     return target
+
+
+def attach_manual_position(controls, position, volume, family):
+    limited = []
+    for key in controls["allowed"]:
+        if re.fullmatch(r"[xyz][+-](?:1|10)", key):
+            current = position.get(key[0].upper())
+            if current is not None:
+                try:
+                    checked_manual_target(key, current, volume, family)
+                except ManualTravelLimit:
+                    limited.append(key)
+                except ValueError:
+                    pass  # Unknown travel dimensions give no visual prediction.
+    controls["position"] = position
+    controls["travelLimited"] = limited
+    controls["bounds"] = {}
+    for axis in "XYZ":
+        try:
+            controls["bounds"][axis] = manual_bounds(axis, volume, family)
+        except ValueError:
+            pass
 
 
 def ad5x_axis_position(host, axis):
@@ -6804,7 +8357,9 @@ def tcp_manual_move(host, key, volume, model, release_marker=None, settled_homin
                         return CommandResult("Printer confirmed the bed target.", "confirmed")
                 return CommandResult("Command accepted. The printer has not confirmed the bed target.", "unconfirmed")
             if key.startswith("heat"):
-                if manual_family(model) != "5m" or not re.fullmatch(r"heat(?:0|180|200|220|240|260|280)", key):
+                if (manual_family(model) != "5m"
+                        or not re.fullmatch(r"heat(?:0|[1-9][0-9]{2})", key)
+                        or (key != "heat0" and int(key[4:]) not in NOZZLE_TARGETS)):
                     raise ValueError("Unsupported nozzle target.")
                 target = int(key[4:])
                 send(f"M104 S{target}")
@@ -6867,7 +8422,10 @@ def tcp_manual_move(host, key, volume, model, release_marker=None, settled_homin
             raise
         finally:
             release_tcp_control(sock, send, action_error=action_error, context="Command sent.")
-    return CommandResult("Move sent to the printer.", "accepted")
+    result = CommandResult("Move sent to the printer.", "accepted")
+    if key[0] in "xyz":
+        result.motion = {"axis": axis, "start": position, "target": round(target, 3)}
+    return result
 
 
 def manual_payload(key, controls):
@@ -6968,7 +8526,7 @@ def read_http_status(host, serial, check_code):
         "filament": None,
         "fan": detail_number(detail, "coolingFanSpeed", 0, 100),
         "speed": detail_number(detail, "printSpeedAdjust", 1, 1000),
-        "cameraUrl": camera, "managedCamera": creator, "manual": manual_controls(detail, state),
+        "cameraUrl": camera, "cameraChecked": True, "managedCamera": creator, "manual": manual_controls(detail, state),
         "bedControl": bed_control(detail, state),
         "info": {"model": model, "name": field("name"), "firmware": field("firmwareVersion"),
                  "serial": serial, "mac": field("macAddr"), "volume": list(map(int, volume.groups())) if volume else None,
@@ -7092,19 +8650,7 @@ def read_status(host, check_code, include_details=False):
     controls = manual_controls(detail, state, info.get("model", ""), readings["nozzle"],
                                tcp_idle_after_cancel=tcp_idle_after_cancel)
     if controls and position:
-        limited = []
-        for key in controls["allowed"]:
-            if re.fullmatch(r"[xyz][+-](?:1|10)", key):
-                current = position.get(key[0].upper())
-                if current is not None:
-                    try:
-                        checked_manual_target(key, current, info.get("volume"), family)
-                    except ManualTravelLimit:
-                        limited.append(key)
-                    except ValueError:
-                        pass  # Unknown travel dimensions give no visual prediction.
-        controls["position"] = position
-        controls["travelLimited"] = limited
+        attach_manual_position(controls, position, info.get("volume"), family)
     slots = material_slots(detail)
     light, editor = accessory_options(detail, info.get("model", ""), state, slots)
     return {
@@ -7130,6 +8676,7 @@ def read_status(host, check_code, include_details=False):
         "filament": filament,
         "fan": detail_number(detail, "coolingFanSpeed", 0, 100),
         "speed": detail_number(detail, "printSpeedAdjust", 1, 1000),
+        "cameraChecked": bool(detail),
         "cameraUrl": camera if isinstance(camera, str) and camera.startswith(("http://", "https://")) else "",
         "info": info,
         "sensors": sensors,
@@ -7756,6 +9303,7 @@ class PrinterMonitor:
         self.homing_legacy = ""
         self.expected_manual_position = None
         self.manual_target_deadline = 0
+        self.http_motion_check = None
         self.manual_home_until = 0
         self.manual_home_seen = False
         self.manual_home_acknowledged = None
@@ -7970,7 +9518,26 @@ class PrinterMonitor:
         error_kind = ""
         message = "The printer did not respond"
         try:
+            # Compare the start of the hardware read to the command acknowledgment.
+            # observedAt is rounded to seconds and can refer to a cached pre-command sample.
+            started = time.monotonic()
             status = self.adapter.status(include_details=probe_camera)
+            status["sampleStarted"] = started
+            # HTTP-only AD5X status lacks XYZ. Read just the commanded axis on
+            # subsequent idle polls, using the same read-only check as before a jog.
+            if self.http_motion_check:
+                serial, axis, target, deadline = self.http_motion_check
+                info = status.get("info") or {}
+                controls = status.get("manual")
+                if (started >= deadline or serial != info.get("serial") or status.get("active")
+                        or manual_family(info.get("model")) != "ad5x"):
+                    self.http_motion_check = None
+                elif controls and "home" in controls["allowed"] and (controls.get("position") or {}).get(axis) is None:
+                    current = ad5x_axis_position(self.adapter.host, axis)
+                    if current is not None:
+                        attach_manual_position(controls, {axis: current}, info.get("volume"), "ad5x")
+                        if abs(current - target) <= 0.025:
+                            self.http_motion_check = None
         except PermissionError as error:
             denied = True
             error_kind, message = classify_connection_error(error)
@@ -8020,6 +9587,9 @@ class PrinterMonitor:
                 previous_token = self.latest.get("jobToken") if same_observed_job(self.latest, status) else None
                 status["jobToken"] = previous_token or secrets.token_hex(16)
             self.update_manual_home(status)
+            if (status.get("manual") or {}).get("tcpMotion") and manual_family(status.get("info", {}).get("model", "")) == "5m":
+                pos = status["manual"].get("position") or {}
+                status["homeParked"] = at_5m_final_park(tuple(pos.get(axis) for axis in "XYZ"))
             observation = self.homing_park_observation
             if (self.manual_target_deadline > time.monotonic() or
                     (observation and observation[2] - observation[1] < stationary_check_seconds(observation[0])
@@ -8028,13 +9598,19 @@ class PrinterMonitor:
             self.update_calibration(status, now)
             self.latest = status
             sample = {"t": now * 1000, **status["temperatures"]}
+            for key in ("fan", "speed"):
+                if status.get(key) is not None:
+                    sample[key] = status[key]
+            if status.get("chamber"):
+                sample["chamber"] = status["chamber"].get("actual")
+                sample["chamberTarget"] = status["chamber"].get("target")
             for index, tool in enumerate(status.get("tools", []), 1):
                 sample[f"t{index}"] = tool["actual"]
                 sample[f"t{index}Target"] = tool["target"]
             self.temperatures.append(sample)
             self.history_snapshot = [job.copy() for job in self.history.jobs]
             self.history_error = self.history.error
-            if probe_camera or status["cameraUrl"]:
+            if probe_camera or status["cameraUrl"] or status.get("cameraChecked"):
                 self.camera_url = status["cameraUrl"]
                 self.next_camera_probe = time.monotonic() + 60
 
@@ -9108,7 +10684,15 @@ class MonitorHandler(BaseHTTPRequestHandler):
         except (OSError, RuntimeError) as error:
             reply_action_error(error, 503, "unconfirmed")
             return
-        self.reply_json({"state": str(state), "outcome": getattr(state, "outcome", "accepted")})
+        body = {"state": str(state), "outcome": getattr(state, "outcome", "accepted")}
+        if isinstance(command, str) and command.startswith("manual/"):
+            body["acceptedAt"] = time.monotonic()
+            if hasattr(state, "motion"):
+                body["motion"] = state.motion
+            monitor = self.server.monitors.get(endpoint)
+            if monitor:
+                monitor.next_due = 0
+        self.reply_json(body)
 
     def save_settings(self):
         try:
@@ -9265,7 +10849,8 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 self.reply_json(body, 503)
                 return
             if route == "status":
-                self.reply_json({**data, "calibration": calibration, "fileCatalogRevision": self.server.file_catalog_revision})
+                self.reply_json({**data, "family": manual_family((data.get("info") or {}).get("model")),
+                                 "calibration": calibration, "fileCatalogRevision": self.server.file_catalog_revision})
                 return
             if route == "files":
                 with self.server.printer_io(endpoint):
@@ -9473,25 +11058,30 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
         self._view_refresh.set()
 
     def _restore_views(self):
+        next_check = time.monotonic() + 2
         while True:
             refresh = self._view_refresh.wait(0.5)
             if self._stopping.is_set():
                 return
             self.sync_next_placement()
-            if not refresh:
+            # Saving Physical Printer can change the host or clear its web
+            # page without a PresetSelected event. Reuse the page worker.
+            if not refresh and (self.active_placement != "device" or time.monotonic() < next_check):
                 continue
-            self._view_refresh.clear()
-            for _ in range(10):
+            next_check = time.monotonic() + 2
+            if refresh:
+                self._view_refresh.clear()
+            for _ in range(10 if refresh else 1):
                 try:
-                    self.restore_selected_view()
+                    self.restore_selected_view(background=not refresh)
                     break
-                except (OSError, RuntimeError, ValueError):
+                except (AttributeError, OSError, RuntimeError, ValueError):
                     # Startup and rapid preset changes can briefly invalidate
                     # the target. Retry with a fresh snapshot, off the UI thread.
                     if self._stopping.wait(0.1):
                         return
 
-    def restore_selected_view(self):
+    def restore_selected_view(self, *, background=False):
         server = self._server
         if server is None or self._stopping.is_set():
             return
@@ -9501,6 +11091,10 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
         print_host = preset.config_value("print_host") or ""
         current_url = preset.config_value(DEVICE_UI_KEY) or ""
         if self.active_placement == "device":
+            # A quiet check only repairs empty or plugin-managed pages. Never
+            # take over a custom Web UI or change the native print destination.
+            if background and current_url and monitor_identity(current_url) is None:
+                return
             if self.native_marker(preset.name, print_host).exists():
                 # Restore even if Orca discarded unsaved preset edits on exit.
                 if monitor_identity(current_url) is not None:
@@ -10270,7 +11864,7 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                         position = ad5x_axis_position(host, key[0].upper())
                         if position is None:
                             raise ManualPositionUnavailable("Axis position unavailable. Manual move blocked because travel limits cannot be checked.")
-                        checked_manual_target(key, position, current["info"].get("volume"), "ad5x")
+                        target_position = checked_manual_target(key, position, current["info"].get("volume"), "ad5x")
                     if key in ("level", "shaper"):
                         with monitor.state_lock:
                             if monitor.calibration and monitor.calibration["phase"] == "waiting":
@@ -10292,7 +11886,11 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
                                     and (not minutes or detail.get("autoShutdownTime") == minutes)):
                                 return CommandResult("Printer confirmed the shutdown timer setting.", "confirmed")
                         return CommandResult("Command accepted. The printer has not confirmed the change.", "unconfirmed")
-                    return CommandResult("Printer accepted the command.", "accepted")
+                    result = CommandResult("Printer accepted the command.", "accepted")
+                    if payload["cmd"] == "moveCtrl_cmd":
+                        result.motion = {"axis": key[0].upper(), "start": position, "target": target_position}
+                        monitor.http_motion_check = (serial, key[0].upper(), target_position, time.monotonic() + 12)
+                    return result
                 with monitor.state_lock:
                     previous = monitor.latest
                     observed_at = (previous or {}).get("observedAt")
@@ -13125,6 +14723,77 @@ CORE_MESSAGES = {
         "Seri numarası (Creator 5 / 5 Pro için gereklidir)", "Серійний номер (необхідний для Creator 5 / 5 Pro)",
         "Số sê-ri (bắt buộc đối với Creator 5 / 5 Pro)", "序列号（Creator 5 / 5 Pro 必需）", "序號（Creator 5 / 5 Pro 必需）",
     ),
+    "Customize monitor": (
+        "Personalitza el monitor", "Přizpůsobit monitor", "Monitor anpassen", "Personalizar monitor",
+        "Pertsonalizatu monitorea", "Personnaliser le moniteur", "Monitor testreszabása", "Personalizza monitor",
+        "モニターをカスタマイズ", "모니터 사용자 지정", "Tinkinti monitorių", "Monitor aanpassen",
+        "Dostosuj monitor", "Personalizar monitor", "Personalizează monitorul", "Настроить монитор",
+        "Anpassa monitor", "ปรับแต่งจอภาพ", "Monitörü özelleştir", "Налаштувати монітор",
+        "Tùy chỉnh màn hình", "自定义监视器", "自訂監視器",
+    ),
+    "Column width": (
+        "Amplada de columna", "Šířka sloupce", "Spaltenbreite", "Ancho de columna",
+        "Zutabearen zabalera", "Largeur de colonne", "Oszlopszélesség", "Larghezza colonna",
+        "列幅", "열 너비", "Stulpelio plotis", "Kolombreedte",
+        "Szerokość kolumny", "Largura da coluna", "Lățimea coloanei", "Ширина колонок",
+        "Kolumnbredd", "ความกว้างคอลัมน์", "Sütun genişliği", "Ширина стовпців",
+        "Độ rộng cột", "列宽", "欄寬",
+    ),
+    "Switch column": (
+        "Canvia de columna", "Přesunout do druhého sloupce", "Spalte wechseln", "Cambiar de columna",
+        "Aldatu zutabea", "Changer de colonne", "Oszlopváltás", "Cambia colonna",
+        "別の列に移動", "다른 열로 이동", "Keisti stulpelį", "Kolom wisselen",
+        "Zmień kolumnę", "Mudar de coluna", "Schimbă coloana", "Перенести в другую колонку",
+        "Byt kolumn", "ย้ายคอลัมน์", "Sütun değiştir", "Змінити стовпець",
+        "Chuyển cột", "移至另一列", "移至另一欄",
+    ),
+    "Show block": (
+        "Mostra el bloc", "Zobrazit blok", "Block anzeigen", "Mostrar bloque",
+        "Erakutsi blokea", "Afficher le bloc", "Blokk megjelenítése", "Mostra blocco",
+        "ブロックを表示", "블록 표시", "Rodyti bloką", "Blok tonen",
+        "Pokaż blok", "Mostrar bloco", "Arată blocul", "Показывать блок",
+        "Visa block", "แสดงบล็อก", "Bloğu göster", "Показувати блок",
+        "Hiện khối", "显示区块", "顯示區塊",
+    ),
+    "Start collapsed": (
+        "Inicia plegat", "Spustit sbalené", "Eingeklappt starten", "Iniciar contraído",
+        "Hasi tolestuta", "Démarrer replié", "Indítás összecsukva", "Avvia compresso",
+        "折りたたんで開始", "접힌 상태로 시작", "Pradėti suskleidus", "Ingeklapt starten",
+        "Uruchom zwinięty", "Iniciar recolhido", "Pornește restrâns", "Свернуть при открытии",
+        "Starta hopfälld", "เริ่มแบบย่อ", "Daraltılmış başlat", "Згорнути під час відкриття",
+        "Thu gọn khi mở", "默认折叠", "預設摺疊",
+    ),
+    "Print controls and alerts stay visible.": (
+        "Els controls d’impressió i les alertes es mantenen visibles.", "Ovládání tisku a upozornění zůstanou viditelné.", "Drucksteuerung und Warnungen bleiben sichtbar.", "Los controles de impresión y las alertas siguen visibles.",
+        "Inprimatze-kontrolak eta alertak ikusgai geratzen dira.", "Les commandes d’impression et les alertes restent visibles.", "A nyomtatásvezérlők és a riasztások láthatók maradnak.", "I controlli di stampa e gli avvisi restano visibili.",
+        "印刷操作と警告は常に表示されます。", "인쇄 제어 및 경고는 계속 표시됩니다.", "Spausdinimo valdikliai ir įspėjimai lieka matomi.", "Afdrukbediening en meldingen blijven zichtbaar.",
+        "Sterowanie drukiem i alerty pozostają widoczne.", "Os controles de impressão e alertas ficam visíveis.", "Comenzile de imprimare și alertele rămân vizibile.", "Во время печати управление заданием остаётся доступным. Предупреждения всегда видны.",
+        "Utskriftskontroller och varningar förblir synliga.", "ส่วนควบคุมการพิมพ์และการแจ้งเตือนจะแสดงอยู่เสมอ", "Baskı denetimleri ve uyarılar görünür kalır.", "Керування друком і попередження залишаються видимими.",
+        "Điều khiển in và cảnh báo luôn hiển thị.", "打印控制和警报始终可见。", "列印控制和警示始終可見。",
+    ),
+    "Measured": (
+        "Mesurada", "Naměřeno", "Istwert", "Medida", "Neurtua", "Mesurée", "Mért érték", "Misurata", "実測値",
+        "측정값", "Išmatuota", "Gemeten", "Pomiar", "Medida", "Măsurată", "Фактическая", "Uppmätt", "ค่าที่วัดได้",
+        "Ölçülen", "Виміряна", "Đo được", "实测值", "實測值",
+    ),
+    "Restore layout": (
+        "Restaura la disposició", "Obnovit rozložení", "Layout wiederherstellen", "Restaurar diseño", "Leheneratu diseinua",
+        "Rétablir la disposition", "Elrendezés visszaállítása", "Ripristina disposizione", "レイアウトを復元", "레이아웃 복원",
+        "Atkurti išdėstymą", "Indeling herstellen", "Przywróć układ", "Restaurar layout", "Restabilește aspectul",
+        "Вернуть обычный вид", "Återställ layout", "คืนค่าเค้าโครง", "Düzeni geri yükle", "Відновити вигляд",
+        "Khôi phục bố cục", "恢复布局", "還原配置",
+    ),
+    "Expand panel": (
+        "Amplia el panell", "Rozbalit panel", "Bereich vergrößern", "Ampliar panel", "Zabaldu panela",
+        "Agrandir le panneau", "Panel nagyítása", "Espandi pannello", "パネルを拡大", "패널 확대", "Išplėsti skydelį",
+        "Paneel vergroten", "Powiększ panel", "Expandir painel", "Extinde panoul", "Развернуть панель",
+        "Förstora panel", "ขยายแผง", "Paneli genişlet", "Розгорнути панель", "Mở rộng bảng", "展开面板", "展開面板",
+    ),
+    "Set": (
+        "Fixa", "Nastavit", "Einstellen", "Fijar", "Ezarri", "Régler", "Beállítás", "Imposta", "設定",
+        "설정", "Nustatyti", "Instellen", "Ustaw", "Definir", "Setează", "Задать", "Ställ in", "ตั้งค่า",
+        "Ayarla", "Задати", "Đặt", "设置", "設定",
+    ),
     "Set temperature": (
         "Fixa la temperatura", "Nastavit teplotu", "Solltemperatur einstellen", "Fijar temperatura",
         "Ezarri tenperatura", "Régler la température", "Hőmérséklet beállítása", "Imposta temperatura", "目標温度を設定",
@@ -13776,6 +15445,65 @@ CORE_MESSAGES = {
 
 # Other locales use the English key for these less common messages.
 EXTENDED_MESSAGES = {
+    "Reading charts": (
+        "Messwertdiagramme", "Gráficos de lecturas", "Graphiques des mesures", "Grafici delle letture",
+        "測定値のグラフ", "측정값 그래프", "Wykresy odczytów", "Gráficos de leituras", "Графики показаний",
+        "Графіки показників", "读数图表", "讀數圖表",
+    ),
+    "Check that all axes can move freely. Press Home to re-establish the printer’s reference position before trying again.": (
+        "Prüfe, ob alle Achsen frei beweglich sind. Starte vor dem nächsten Versuch die Referenzfahrt, damit der Drucker seinen Nullpunkt neu bestimmt.",
+        "Comprueba que todos los ejes estén libres. Antes de reintentar, lleva los ejes al origen para restablecer la referencia de posición.",
+        "Vérifiez que tous les axes sont dégagés. Lancez le retour à l’origine pour rétablir les repères avant de réessayer.",
+        "Verifica che tutti gli assi siano liberi. Prima di riprovare, torna all’origine per ristabilire il riferimento di posizione.",
+        "全軸が動けることを確認し、原点復帰で位置の基準を取り直してから、もう一度お試しください。",
+        "모든 축이 자유롭게 움직일 수 있는지 확인하세요. 원점 복귀로 기준 위치를 다시 설정한 후 재시도하세요.",
+        "Sprawdź, czy wszystkie osie mogą się swobodnie poruszać. Przed kolejną próbą wykonaj bazowanie, aby ustalić pozycję odniesienia.",
+        "Verifique se todos os eixos estão livres. Volte à origem para redefinir a posição de referência antes de tentar novamente.",
+        "Убедитесь, что все оси могут свободно двигаться. Нажмите «В ноль», чтобы принтер заново определил положение осей. Затем повторите перемещение.",
+        "Переконайтеся, що всі осі можуть вільно рухатися. Натисніть «У нуль», щоб принтер заново визначив положення осей. Потім повторіть переміщення.",
+        "请确认各轴均可自由移动。点击回零，重新确定各轴的基准位置后再试。",
+        "請確認各軸均可自由移動。按下歸零，重新確定各軸的基準位置後再試。",
+    ),
+    "Confirmed": (
+        "Bestätigt", "Confirmado", "Confirmé", "Confermato",
+        "確認済み", "확인됨", "Potwierdzono", "Confirmado",
+        "Подтверждено", "Підтверджено", "已确认", "已確認",
+    ),
+    "Printer camera · Auto": (
+        "Druckerkamera · Automatisch", "Cámara de la impresora · Automática", "Caméra de l’imprimante · Auto", "Fotocamera stampante · Auto",
+        "プリンターカメラ · 自動", "프린터 카메라 · 자동", "Kamera drukarki · Auto", "Câmera da impressora · Automática",
+        "Камера принтера · Авто", "Камера принтера · Авто", "打印机摄像头 · 自动", "印表機攝影機 · 自動",
+    ),
+    "Other source": (
+        "Andere Quelle", "Otra fuente", "Autre source", "Altra sorgente",
+        "別のソース", "다른 소스", "Inne źródło", "Outra fonte",
+        "Другой источник", "Інше джерело", "其他来源", "其他來源",
+    ),
+    "Watch": (
+        "Ansehen", "Ver", "Regarder", "Guarda",
+        "表示", "보기", "Oglądaj", "Assistir",
+        "Смотреть", "Переглянути", "查看", "檢視",
+    ),
+    "Stream address detected": (
+        "Stream-Adresse erkannt", "Dirección de vídeo detectada", "Adresse du flux détectée", "Indirizzo del flusso rilevato",
+        "映像のアドレスを検出", "스트림 주소 감지됨", "Wykryto adres strumienia", "Endereço da transmissão detectado",
+        "Адрес потока получен", "Адресу потоку отримано", "已检测到视频流地址", "已偵測到串流位址",
+    ),
+    "No stream address reported": (
+        "Keine Stream-Adresse gemeldet", "Sin dirección de vídeo", "Aucune adresse de flux signalée", "Nessun indirizzo video segnalato",
+        "映像のアドレスが未取得です", "스트림 주소 없음", "Brak adresu strumienia", "Sem endereço de transmissão",
+        "Принтер не сообщил адрес потока", "Принтер не надав адресу потоку", "打印机未提供视频流地址", "印表機未提供串流位址",
+    ),
+    "Check destination": (
+        "Ziel prüfen", "Comprobar destino", "Vérifier la destination", "Verifica destinazione",
+        "送信先を確認", "대상 확인", "Sprawdź adresata", "Verificar destino",
+        "Как проверить адрес", "Як перевірити адресу", "检查发送目标", "檢查傳送目標",
+    ),
+    "In Prepare, open the Wi-Fi icon beside Printer and check the address before sending.": (
+        "Unter Vorbereiten auf das WLAN-Symbol neben Drucker klicken und vor dem Senden die Adresse prüfen.", "En Preparar, pulsa el icono Wi-Fi junto a Impresora y comprueba la dirección antes de enviar.", "Dans Préparer, cliquez sur l’icône Wi-Fi près d’Imprimante et vérifiez l’adresse avant l’envoi.", "In Prepara, fai clic sull’icona Wi-Fi accanto a Stampante e verifica l’indirizzo prima dell’invio.",
+        "送信前に「準備」の「プリンター」の横にある Wi-Fi アイコンでアドレスを確認してください。", "전송 전에 준비 탭의 프린터 옆 Wi-Fi 아이콘을 눌러 주소를 확인하세요.", "Przed wysłaniem w zakładce Przygotowanie kliknij ikonę Wi-Fi obok drukarki i sprawdź adres.", "Em Preparar, clique no ícone Wi-Fi ao lado da impressora e confira o endereço antes do envio.",
+        "На вкладке «Подготовка» нажмите значок Wi-Fi рядом с «Принтер» и проверьте адрес перед отправкой.", "На вкладці «Підготовка» натисніть значок Wi-Fi біля «Принтер» і перевірте адресу перед надсиланням.", "发送前请在“准备”中点击“打印机”旁的 Wi-Fi 图标并检查地址。", "傳送前請在「準備」中點選「印表機」旁的 Wi-Fi 圖示並檢查位址。",
+    ),
     "Keep print history": (
         "Druckverlauf speichern", "Conservar historial", "Conserver l’historique", "Conserva cronologia", "印刷履歴を保持", "인쇄 기록 보존", "Przechowuj historię", "Manter histórico", "Хранить историю печати", "Зберігати історію друку", "保留打印历史", "保留列印歷史",
     ),

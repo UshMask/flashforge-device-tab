@@ -161,7 +161,7 @@ async function checkLayout(browser, panel) {
   await chooseLayout(page, 'camera', 'light');
   assert.equal(await root.getAttribute('data-density'), null);
   assert.equal(await root.getAttribute('data-theme'), 'light');
-  assert.equal(await open('files-section'), true);
+  assert.equal(await open('files-section'), false);
   assert.equal(await open('temperaturesPanel'), false);
   assert.equal(await open('manualPanel'), true);
   assert.ok(await page.locator('#camera').isHidden());
@@ -187,6 +187,7 @@ async function checkLayout(browser, panel) {
   await page.locator('#settingsButton').click();
   await page.locator('#settingsPrintersTab').click();
   await page.locator('#settingsCamera').click();
+  await page.selectOption('#cameraMode','custom');
   await page.locator('#cameraUrl').fill(new URL('/fixture-camera',panel).href);
   await page.locator('#cameraOnPrint').check();
   await page.locator('#cameraSettingsClose').click();
@@ -200,29 +201,36 @@ async function checkLayout(browser, panel) {
   const nozzleTrend = page.locator('#singleNozzle .reading-trend-button');
   const bedTrend = page.locator('#bedReading .reading-trend-button');
   await nozzleTrend.press('Enter');
-  await waitForPanel('temperaturesPanel', true);
+  await page.locator('#nozzlePlot').waitFor();
   assert.equal(await nozzleTrend.getAttribute('aria-expanded'), 'true');
-  await page.locator('#chartRange').selectOption('5');
-  const chart = page.locator('#chart');
+  await page.locator('#readingsRange').selectOption('5');
+  const chart = page.locator('#nozzlePlot');
   await chart.scrollIntoViewIfNeeded();
   const point = await chart.evaluate((canvas, stamp) => {
     const rect = canvas.getBoundingClientRect();
     return {x:rect.x + 41 + (rect.width-57) * (1-(chartEnd-stamp)/chartDuration()), y:rect.y+50};
   }, sampleStamp);
   await page.touchscreen.tap(point.x, point.y);
-  assert.match(await page.locator('#chartSample').textContent(), /\d{1,2}:\d{2}:\d{2}.*214\.25 °C.*59 °C/);
+  assert.match(await page.locator('#nozzleSample').textContent(), /\d{1,2}:\d{2}:\d{2}.*214\.25 °C.*215 °C/);
+  assert.doesNotMatch(await page.locator('#nozzleSample').textContent(), /59 °C/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await bedTrend.click();
-  await waitForPanel('temperaturesPanel', false);
-  assert.equal(await nozzleTrend.getAttribute('aria-expanded'), 'false');
+  assert.ok(await chart.isVisible());
+  assert.ok(await page.locator('#bedPlot').isVisible());
+  assert.equal(await page.inputValue('#readingsRange'),'5');
+  await page.locator('#bedPlot').press('End');
+  assert.match(await page.innerText('#bedSample'), /59 °C/);
   await nozzleTrend.click();
-  await waitForPanel('temperaturesPanel', true);
+  assert.equal(await nozzleTrend.getAttribute('aria-expanded'), 'false');
+  assert.ok(await page.locator('#bedPlot').isVisible());
   await page.reload();
   await manual.waitFor();
   assert.equal(await root.getAttribute('data-monitor-layout'), 'camera');
   assert.equal(await root.getAttribute('data-theme'), 'light');
   assert.equal(await open('manualPanel'), false);
-  assert.equal(await open('temperaturesPanel'), true);
+  assert.ok(await page.locator('#temperaturesPanel').isHidden());
+  assert.ok(await page.locator('#nozzlePlot').isHidden());
+  assert.ok(await page.locator('#bedPlot').isVisible());
   await page.setViewportSize({width:1280,height:720});
   await chooseLayout(page, 'classic', 'orca');
   assert.ok(await nozzleTrend.isHidden());
@@ -427,6 +435,14 @@ async function main() {
       if (previewImageCalls === 2) return route.fulfill({status:404});
       return route.fulfill({path:path.join(__dirname,'camera-frame.jpg'),contentType:'image/jpeg'});
     });
+    // Both simulated remote printers use a separate loopback camera.
+    await page.addInitScript(url => {
+      for (const [host, suffix] of [['192.0.2.51',''],['192.0.2.53','?idle=1']]) {
+        const key = 'flashforge-device-tab-camera-/' + host + '/';
+        localStorage.setItem(key+'-mode','custom');
+        localStorage.setItem(key,url+suffix);
+      }
+    }, urls.direct);
     await page.route('**/telemetry', async route => {
       const response = await route.fetch();
       const telemetry = await response.json();
@@ -485,12 +501,14 @@ async function main() {
     const monitorSessions = (await stats()).sessions;
     await chooseLayout(page,'camera','light');
     await liveImage.waitFor({state:'visible'});
-    assert.ok(await page.locator('#printerTools #job #pausePrint').isVisible());
+    assert.ok(await page.locator('#jobPanel #job #pausePrint').isVisible());
     assert.ok((await liveImage.boundingBox()).width > (await page.locator('#printerTools').boundingBox()).width);
     for (const width of [1487, 1024, 840, 736, 375, 320]) {
       await page.setViewportSize({width,height:800});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'overflow at ' + width);
-      assert.ok((await page.locator('#job').boundingBox()).y < (await page.locator('#readingsPanel').boundingBox()).y);
+      const job = await page.locator('#job').boundingBox();
+      const readings = await page.locator('#readingsPanel').boundingBox();
+      assert.ok(width > 820 ? job.x + job.width <= readings.x : job.y < readings.y, 'job placement at '+width);
     }
     await page.setViewportSize({width:1024,height:800});
     await chooseLayout(page,'classic','orca');
@@ -1081,6 +1099,7 @@ async function main() {
     const directSettings = direct.getByRole('dialog', {name:'Camera', exact:true});
     const openDirectSettings = direct.locator('#jobPanel').getByRole('button', {name:'Camera', exact:true});
     await openDirectSettings.click();
+    if (await direct.locator('#cameraMode').isVisible()) await direct.selectOption('#cameraMode','custom');
     await directSettings.locator('#cameraUrl').fill(urls.direct);
     await directSettings.getByRole('button', {name:'Connect', exact:true}).click();
     await direct.waitForFunction(() => {

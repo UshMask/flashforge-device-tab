@@ -40,6 +40,8 @@ jobs:
         run: npm install --no-save --ignore-scripts --no-package-lock playwright@1.62.1
       - name: Check upload destinations
         run: node verified/tests/fleet-upload-browser.cjs
+      - name: Check model-specific monitor layouts and state transitions
+        run: node verified/tests/context-monitor-browser.cjs
       - name: Check camera and printer workflows in Chrome
         run: node verified/tests/camera-browser.cjs
       - name: Record verified build hash

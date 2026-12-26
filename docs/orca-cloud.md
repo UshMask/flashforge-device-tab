@@ -2,9 +2,13 @@ Monitor FlashForge prints in OrcaSlicer’s **Printer** tab. See progress, time 
 
 **Windows x64 · OrcaSlicer 2.5.0 or later · Local network**
 
-**New in 1.18** · Select the bed temperature to set a target on supported idle printers. Bed heating is experimental and has only been tested with simulators.
+**New in 1.19** · Save a different layout for each printer. Choose **Settings → Appearance → Interface layout → Modern**, save, then open **Customize monitor** next to Settings. Classic remains the default.
 
-![Monitor with camera and temperature chart](orca-cloud/01-monitor.png)
+![Modern monitor with live video and expanded temperature graphs](orca-cloud/01-monitor.png)
+
+Drag blocks between columns, hide unused controls or resize the columns. Active print controls and alerts stay available.
+
+![Customize monitor for one printer](orca-cloud/07-workspace.png)
 
 ## Connect your printer
 
@@ -15,6 +19,8 @@ Monitor FlashForge prints in OrcaSlicer’s **Printer** tab. See progress, time 
 ![Setup wizard](orca-cloud/05-connect-printer.png)
 
 **Adventurer 5M / 5M Pro** can show basic status with just an IP address. **Creator 5 / 5 Pro** require LAN-only mode, CheckCode and serial number. AD5X and older Adventurer models have different controls.
+
+In Modern, expand a reading to inspect its graph. Use **Manual control** to set supported heater targets while idle. Bed heating is experimental and tested with simulators only.
 
 ## Already configured?
 
@@ -29,4 +35,4 @@ Open **Settings → Connection → Setup wizard** to add or check a printer. Cha
 
 [Model compatibility and troubleshooting](https://github.com/UshMask/flashforge-device-tab#compatibility)
 
-Screenshots use demonstration data.
+Screenshots use demonstration data and an illustrative camera frame.

@@ -15,6 +15,14 @@ Monitor your FlashForge printers from OrcaSlicer’s **Printer** tab. Follow a j
 
 [![Monitor with camera and temperature chart](docs/orca-cloud/01-monitor.png)](docs/orca-cloud/01-monitor.png)
 
+## Customize your monitor
+
+Select **Settings → Appearance → Interface layout → Modern** and save.
+Open **Customize monitor** next to Settings. Drag blocks, hide unused ones and resize the columns.
+Each printer keeps its own layout on this computer. Classic remains the default.
+
+[See the layout editor](docs/settings.md#customize-monitor) · [Connect a camera](docs/camera.md)
+
 ## Compatibility
 
 | Printer | What to expect |
@@ -24,11 +32,11 @@ Monitor your FlashForge printers from OrcaSlicer’s **Printer** tab. Follow a j
 | AD5X | Material station monitoring and supported motion and calibration controls. |
 | Adventurer 3 / 4 families | Experimental motion controls on recognized models. |
 
-Features vary by firmware. Select the bed temperature in **Monitor** to adjust it on supported idle printers. [Bed heating is experimental and tested with simulators only](docs/compatibility.md#bed-temperature).
+Features vary by firmware. On supported idle printers, set the bed target in **Manual control** (Modern) or select the bed reading (Classic). [Bed heating is experimental and tested with simulators only](docs/compatibility.md#bed-temperature).
 
 ## During a print
 
-- Expand a nozzle or bed trend to inspect a temperature at a specific time.
+- In Modern, expand a reading and hover over the graph to see the exact time and value.
 - Use **All printers** to compare jobs and cameras. Switching monitors leaves the existing OrcaSlicer print destination unchanged. Check the profile before sending a plate.
 - Pause, resume or cancel on supported printers. Review jobs recorded while OrcaSlicer was open and export filtered history to CSV.
 
@@ -64,7 +72,7 @@ Use **Settings → Monitor → Tab placement** and restart after changing tabs. 
 <details>
 <summary>Why is there no video?</summary>
 
-Open **Camera → Connect** and check for a frame. The camera stream can fail even when temperature readings work. [Camera guide](docs/camera.md)
+Choose **Watch** in Modern or **Camera → Connect** in Classic. Check for a frame even if the printer reports its camera address. [Camera guide](docs/camera.md)
 
 </details>
 

@@ -624,6 +624,7 @@ class ServerTests(unittest.TestCase):
         status, body, _ = request(plugin.WEB_PORT, self.url("status"))
         data = json.loads(body)
         self.assertEqual(status, 200)
+        self.assertEqual(data["family"], "5m")
         self.assertAlmostEqual(data["nozzle"], 205.3, places=1)
         self.assertAlmostEqual(data["bed"], 59.1, places=1)
         self.assertEqual(data["layer"], 12)
@@ -1008,6 +1009,23 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(self.acted, [])
 
+    def test_manual_action_returns_target_and_readback_boundary(self):
+        result = plugin.CommandResult("Move sent to the printer.")
+        result.motion = {"axis": "X", "start": 109.05, "target": 110}
+        with patch.object(self.server, "act", return_value=result):
+            before = time.monotonic()
+            status, body, _ = request(plugin.WEB_PORT, self.url("action"), method="POST",
+                                      headers={"Origin": f"http://{plugin.WEB_HOST}:{plugin.WEB_PORT}",
+                                               "Content-Type": "application/json",
+                                               "X-FlashForge-Tab-Action": "action"},
+                                      body=json.dumps({"action": "manual/x+1"}))
+        self.assertEqual(status, 200)
+        reply = json.loads(body)
+        self.assertEqual(reply["motion"], result.motion)
+        self.assertEqual(reply["outcome"], "accepted")
+        self.assertLessEqual(before, reply["acceptedAt"])
+        self.assertLessEqual(reply["acceptedAt"], time.monotonic())
+
     def test_out_of_range_manual_action_reports_travel_limit(self):
         def act(host, action):
             return plugin.checked_manual_target(action.removeprefix("manual/"), 110, (220, 220, 220), "5m")
@@ -1131,11 +1149,26 @@ class ManualTransportTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "idle"):
                         self.service.act("127.0.0.1", action)
 
+    def test_5m_camera_follows_usb_changes_between_scheduled_probes(self):
+        monitor = self.server.monitors["127.0.0.1"]
+        url = "http://127.0.0.1:8080/?action=stream"
+        self.printer.detail["cameraStreamUrl"] = url
+        monitor.sample(100)
+        self.assertEqual(monitor.camera_url, url)
+        self.printer.detail.pop("cameraStreamUrl")
+        monitor.sample(105)
+        self.assertEqual(monitor.camera_url, "")
+        self.printer.detail["cameraStreamUrl"] = url
+        monitor.sample(110)
+        self.assertEqual(monitor.camera_url, url)
+        self.assertGreater(monitor.latest["sampleStarted"], 0)
+
     def test_5m_warns_for_only_the_steps_that_would_cross_a_limit(self):
         self.position = b"X:107.037 Y:-108.037 Z:220.000 A:0\r\nok\r\n"
         controls = self.adapter.status(True)["manual"]
         self.assertEqual(set(controls["travelLimited"]), {"x+10", "y-10", "z+1", "z+10"})
         self.assertTrue(set(controls["travelLimited"]).issubset(controls["allowed"]))
+        self.assertEqual(controls["bounds"], {"X": (-110, 110), "Y": (-110, 110), "Z": (0, 220)})
         self.position = b"X:0 Y:0 A:0\r\nok\r\n"
         self.assertEqual(self.adapter.status(True)["manual"]["travelLimited"], [])
 
@@ -1499,7 +1532,8 @@ class ManualTransportTests(unittest.TestCase):
             self.position = f"X:{reading} Y:{reading} Z:220\r\nok\r\n".encode()
             key = axis.lower() + "+1"
             self.assertNotIn(key, self.adapter.status(True)["manual"]["travelLimited"])
-            self.act(key)
+            result = self.act(key)
+            self.assertEqual(result.motion, {"start": reading, "axis": axis, "target": 110})
             self.assertEqual(self.commands[-2:], [f"G1 {axis}110.000 F300", "M602"])
         for position, key in (
             (b"X:110.037 Y:0 Z:5\r\nok\r\n", "x+1"),
@@ -1643,8 +1677,13 @@ class ManualTransportTests(unittest.TestCase):
             return previous(cmd)
         self.printer.reply = thermal
         self.act("release")
-        self.act("heat200")
-        self.assertEqual(target, 200)
+        for value in (180, 181, 200, 235, 279, 280):
+            self.act(f"heat{value}")
+            self.assertEqual(target, value)
+        for value in ("179", "281", "235.5", "0235", "-1"):
+            with self.assertRaises(ValueError):
+                self.act("heat" + value)
+            self.assertEqual(target, 280)
         with self.assertRaises(ValueError):
             self.act("e+10")
         actual = 181
@@ -1935,11 +1974,25 @@ class CreatorHTTPTests(unittest.TestCase):
                 self.assertFalse(any(path == "/control" for path, _ in self.calls))
         with patch.object(plugin, "ad5x_axis_position", return_value=220):
             self.calls.clear()
-            self.assertEqual(self.act_with_readbacks("manual/x-1", []), "Printer accepted the command.")
+            result = self.act_with_readbacks("manual/x-1", [])
+            self.assertEqual(result, "Printer accepted the command.")
+            self.assertEqual(result.motion, {"start": 220, "axis": "X", "target": 219})
             self.assertEqual(
                 [body["payload"] for path, body in self.calls if path == "/control"],
                 [{"cmd": "moveCtrl_cmd", "args": {"axis": "x", "delta": -1}}],
             )
+
+    def test_ad5x_reads_only_the_requested_axis_until_confirmed(self):
+        self.detail.update(pid="0026", model="AD5X", status="ready", moveCtrl=1, measure="220x220x220")
+        with tempfile.TemporaryDirectory() as folder, patch.object(plugin, "ad5x_axis_position", return_value=219) as read:
+            monitor = plugin.PrinterMonitor(self.adapter, Path(folder) / "history.json")
+            monitor.http_motion_check = ("SN-C5P", "X", 219, time.monotonic() + 12)
+            monitor.sample(100)
+            self.assertEqual(monitor.latest["manual"]["position"], {"X": 219})
+            self.assertEqual(monitor.latest["manual"]["travelLimited"], ["x+10"])
+            monitor.sample(105)
+            read.assert_called_once_with("127.0.0.1", "X")
+            self.assertIsNone(monitor.http_motion_check)
 
     def test_ad5x_blocks_stale_idle_and_invalid_commands(self):
         self.detail.update(pid="0026", model="AD5X", status="ready", rightTemp=25, moveCtrl=1, extrudeCtrl=1)
@@ -2118,11 +2171,14 @@ class CreatorHTTPTests(unittest.TestCase):
                 self.assertEqual(status, 200, body)
                 current = json.loads(body)
                 self.assertEqual(current["file"], "Тест 5.3mf")
+                self.assertEqual(current["family"], "creator")
                 job = current["jobToken"]
                 status, body, _ = request(web_port, path + "telemetry")
                 self.assertEqual(status, 200)
                 newest = json.loads(body)["temperatures"][-1]
                 self.assertEqual((newest["t1"], newest["t4"], newest["t4Target"]), (210, 30, 0))
+                self.assertEqual((newest["chamber"], newest["chamberTarget"]), (39, 45))
+                self.assertEqual((newest["fan"], newest["speed"]), (80, 100))
                 status, body, _ = request(web_port, path + "files")
                 self.assertEqual(status, 200, body)
                 file, = json.loads(body)["files"]
@@ -2433,6 +2489,51 @@ class SwitchViewTests(unittest.TestCase):
             self.service.on_unload()
             self.service._view_worker.join(timeout=2)
         self.assertFalse(self.service._view_worker.is_alive())
+
+    def test_same_profile_host_edit_without_preset_event_restores_monitor(self):
+        self.preset.values["print_host"] = "192.168.1.9"
+        self.service._server = None
+        self.service.save_config = lambda value: None
+        observed = threading.Event()
+        restore = self.service.restore_selected_view
+
+        def watch(**kwargs):
+            restore(**kwargs)
+            observed.set()
+
+        self.service.restore_selected_view = watch
+        self.service.on_load()
+        try:
+            self.assertTrue(observed.wait(3))
+            self.assertEqual(self.transaction.values, {})
+            # Physical Printer saves the corrected IP in place, no lifecycle event.
+            self.preset.values["print_host"] = "127.0.0.1"
+            deadline = time.monotonic() + 4
+            while not self.preset.values["print_host_webui"] and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(self.transaction.values, {"print_host_webui": plugin.monitor_url("127.0.0.1")})
+        finally:
+            self.service.on_unload()
+            self.service._view_worker.join(timeout=2)
+        self.assertFalse(self.service._view_worker.is_alive())
+
+    def test_background_restore_only_repairs_matching_managed_or_blank_pages(self):
+        host = self.preset.values["print_host"]
+        for page in ("", plugin.monitor_url("192.168.1.7")):
+            self.preset.values["print_host_webui"] = page
+            self.service.restore_selected_view(background=True)
+            self.assertEqual(self.preset.values["print_host_webui"], plugin.monitor_url(host))
+            self.transaction.values.clear()
+            self.service.restore_selected_view(background=True)
+            self.assertEqual(self.transaction.values, {})
+        self.preset.values["print_host_webui"] = "http://127.0.0.1:8080/custom/"
+        self.service._page_store.unlink()
+        self.service.restore_selected_view(background=True)
+        self.assertEqual(self.transaction.values, {})
+        self.preset.values["print_host_webui"] = ""
+        self.service.native_marker(self.preset.name, host).write_text("true")
+        self.service.restore_selected_view(background=True)
+        self.assertEqual(self.transaction.values, {})
 
     def test_startup_worker_retries_until_profile_becomes_available(self):
         self.service._server = None

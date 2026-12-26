@@ -15,8 +15,8 @@ function panel(...ranges) {
     return nodes.get(id);
   };
   const context = vm.createContext({el, t:s=>s, Date, AbortSignal, location:{pathname:'/printer/'},
-    updateJobLink(){}, stopJobCameras(){}, syncCameraView(){}, drawChart(){}, updateHistory(){},
-    updateSnapshotButton(){}, setTemperatureTrend(){}, setupTab:false, setupRequired:false,
+    updateJobLink(){}, updateMonitorContext(){}, stopJobCameras(){}, syncCameraView(){}, drawChart(){}, updateHistory(){},
+    syncReportedCamera(){}, display:{monitorLayout:'classic'}, updateSnapshotButton(){}, setTemperatureTrend(){}, setupTab:false, setupRequired:false,
     explicitPrinter:null,separateTab:false,
     fleetPrinters:[], view:'monitor', openFleetFiles:false, selectedPrinter:null, telemetryFailure:'', statusAvailable:true});
   for (const [from,to] of ranges) {

@@ -12,7 +12,7 @@ function panelContext(values) {
   const document = {documentElement:{lang:'en'},
     getElementById:() => ({textContent:'{"messages":{},"states":{}}'})};
   const t = vm.runInNewContext(localization + '\nt', {document});
-  return vm.createContext({t, uiLocale:'en-US', ...values});
+  return vm.createContext({t, renderOperation(){}, observeMotion(){}, uiLocale:'en-US', jobReady:true, ...values});
 }
 
 test('manual panel hides unavailable model controls and locks supported controls while busy', () => {
@@ -56,14 +56,14 @@ test('manual feedback distinguishes Home, connection failures and travel limits'
   vm.runInContext("manual = {groups:['motion'], allowed:['home','x+1']}; renderManual()", context);
   assert.equal(nodes.manualHomeNotice.textContent, 'Ready to move');
   await context.sendManual('x+1');
-  assert.equal(nodes.manualHomeNotice.textContent, 'Ready to move');
+  assert.equal(nodes.manualHomeNotice.textContent, '');
   assert.equal(nodes.manualActivity.textContent, 'Printer denied manual control.');
   failure = Object.assign(Error('Homing required.'), {code:'home_required'});
   await context.sendManual('x+1');
   assert.equal(nodes.manualActivity.textContent, 'Home required');
   assert.match(nodes.manualHomeNotice.textContent, /Press Home/);
   const homing = context.sendManual('home');
-  assert.equal(nodes.manualHomeNotice.textContent, 'Ready to move');
+  assert.equal(nodes.manualHomeNotice.textContent, '');
   completeHome({state:'Move sent to the printer.'});
   assert.equal(nodes.manualActivity.textContent, 'Sending…');
   await homing;
@@ -72,12 +72,12 @@ test('manual feedback distinguishes Home, connection failures and travel limits'
   assert.equal(nodes.manualActivity.textContent, '');
   failure = Object.assign(Error('Timeout'), {code:'no_response'});
   await context.sendManual('x+1');
-  assert.equal(nodes.manualHomeNotice.textContent, 'Ready to move');
-  assert.equal(nodes.manualActivity.textContent, 'Timeout');
+  assert.equal(nodes.manualHomeNotice.textContent, '');
+  assert.match(nodes.manualActivity.textContent, /Not confirmed.*Timeout/);
   failure = Object.assign(Error('X move exceeds the axis travel limits (-110 to 110 mm).'), {code:'travel_limit'});
   await context.sendManual('x+1');
   assert.equal(nodes.manualActivity.textContent, failure.message);
-  assert.equal(nodes.manualHomeNotice.textContent, 'Ready to move');
+  assert.equal(nodes.manualHomeNotice.textContent, '');
   failure = Object.assign(Error('Printer must be idle.'), {code:'axes_busy'});
   await context.sendManual('x+1');
   assert.equal(nodes.manualActivity.textContent, 'Printer must be idle.');
@@ -229,7 +229,7 @@ test('calibration shows the requested operation and only animates a confirmed ru
 
 test('XY sectors use the selected step while Home and Z keep their own commands', () => {
   let step = '1';
-  const nodes = {manualBody:{}, jogStep:{querySelector:()=>({value:step})}};
+  const nodes = {manualBody:{querySelectorAll:()=>[]}, jogStep:{querySelector:()=>({value:step})}};
   const context = panelContext({el:id=>nodes[id]});
   vm.runInContext(section('let manual =', 'function renderManual'), context);
   const key = dataset => context.manualKey({dataset, hasAttribute:()=>false});
@@ -250,7 +250,7 @@ test('XY shortcuts require pad focus and leave Enter to the focused button', () 
   const manualBody = {};
   const commands = [];
   const context = panelContext({manualBody, sendManual: key => commands.push(key)});
-  vm.runInContext(section('manualBody.onkeydown =', 'function updateActions'), context);
+  vm.runInContext(section('manualBody.onkeydown =', 'const serviceDeck'), context);
   const keydown = (key, padFocused, shiftKey = false) => {
     let prevented = false;
     manualBody.onkeydown({
@@ -350,6 +350,11 @@ test('stored print confirms the selected printer, file and leveling before sendi
   context.syncPrintConfirmState();
   assert.equal(nodes.confirmPrint.disabled,true);
   context.lastStatusSerial = 'SN-A';
+  context.jobReady = false;
+  await nodes.printForm.onsubmit({preventDefault(){}});
+  assert.equal(nodes.confirmPrint.disabled,true);
+  assert.equal(request,undefined);
+  context.jobReady = true;
   context.syncPrintConfirmState();
   assert.equal(nodes.confirmPrint.disabled,false);
   nodes.printLevel.checked=true;
@@ -374,7 +379,7 @@ test('catalog enables one Print action for the selected card and clears it with 
   }));
   nodes.files.querySelectorAll = () => cards;
   let opened;
-  const context = panelContext({el:id=>nodes[id], printOptions:{family:'5m'},
+  const context = panelContext({el:id=>nodes[id], printOptions:{family:'5m'}, jobReady:true,
     openPrint:file=>{ opened=file.id; }});
   vm.runInContext(section('let selectedCatalogFile','function fileCard'),context);
   context.selectCatalogFile(null);
@@ -385,6 +390,11 @@ test('catalog enables one Print action for the selected card and clears it with 
   assert.match(nodes.fileSelection.textContent,/Second file/);
   nodes.printSelected.onclick();
   assert.equal(opened,'b');
+  context.jobReady = false;
+  context.statusAvailable = false;
+  context.selectCatalogFile({id:'b',name:'Second file'});
+  assert.equal(nodes.printSelected.disabled,true);
+  assert.match(nodes.fileSelection.textContent,/Readings delayed/);
   context.selectCatalogFile(null);
   assert.equal(nodes.printSelected.disabled,true);
   assert.equal(nodes.fileSelection.textContent,'Select a file to print.');
@@ -546,4 +556,54 @@ test('managed camera timeout checks live statusAvailable at timeout time', async
   timeoutFn();
   assert.ok(messages.at(-1).includes('No camera frame received'));
   assert.ok(!messages.at(-1).includes('Printer online'));
+});
+
+test('manual readback requires an idle matching device and fresh sample, expires without retry', () => {
+  const timers = new Map();
+  const c = panelContext({
+    setTimeout(fn,ms){timers.set(ms,fn); return ms;}, clearTimeout(id){timers.delete(id);},
+    el:()=>({}), renderManual(){}, readingAge:()=>0, maxReadingAge:30,
+  });
+  vm.runInContext(section('let manual =', 'const manualBody ='),c);
+  vm.runInContext("manual={allowed:['home'],position:{Y:99}}",c);
+  const event={info:{serial:'unit'},state:'READY',sampleStarted:6};
+  const action={motion:{axis:'Y',start:100,target:99},acceptedAt:5};
+  const detail=()=>vm.runInContext('manualDetail',c);
+  const suggest=()=>vm.runInContext('!!unconfirmedMove?.canSuggestHome',c);
+  vm.runInContext('manual.position.Y=100',c);
+  c.trackMotion(action,'y-1','unit');
+  c.observeMotion(event);
+  assert.equal(suggest(),false);
+  timers.get(12000)();
+  assert.equal(suggest(),true);
+  c.observeMotion({...event,active:true});
+  assert.equal(suggest(),false);
+  c.trackMotion(action,'y-1','unit');
+  c.observeMotion({...event,sensors:{moveMode:'MOVING'}});
+  timers.get(12000)();
+  assert.equal(suggest(),false);
+  c.observeMotion({...event,info:{serial:'other'}});
+  c.observeMotion(event);
+  assert.equal(suggest(),false);
+  vm.runInContext('manual.position.Y=99',c);
+  c.trackMotion(action,'y-1','unit');
+  c.observeMotion({...event,sampleStarted:5});
+  c.observeMotion({...event,sensors:{moveMode:'MOVING'}});
+  assert.match(detail(),/Waiting for readings/);
+  timers.get(12000)();
+  c.observeMotion(event);
+  assert.match(detail(),/Not confirmed/);
+  c.trackMotion(action,'y-1','unit');
+  c.observeMotion({...event,info:{serial:'other'}});
+  assert.match(detail(),/Not confirmed/);
+  c.trackMotion(action,'y-1','unit');
+  c.observeMotion(event);
+  assert.match(detail(),/✓ Confirmed/);
+  c.manualLabel=()=> 'Home';
+  c.trackMotion({acceptedAt:5},'home','unit');
+  c.observeMotion(event);
+  assert.match(detail(),/Waiting for readings/);
+  c.observeMotion({...event,state:'HOMING'});
+  c.observeMotion({...event,sampleStarted:7});
+  assert.match(detail(),/✓ Confirmed/);
 });

@@ -1,5 +1,15 @@
 ﻿# Changelog
 
+## 1.19.0
+
+- Customize Modern for each printer. Move or hide blocks, adjust column widths and choose which sections start collapsed. Print controls and alerts remain available during a job.
+- Expand a reading in place to see its history, time and values. Inspect individual Creator 5 nozzles and the Pro chamber when reported.
+- Set nozzle and bed targets together in Manual control. Modern accepts whole-degree nozzle targets from 180 to 280 °C on supported Adventurer 5M and 5M Pro connections. Bed heating remains experimental and simulator-tested only.
+- Use Watch when the printer reports a camera stream. Check the destination warning if the monitor and OrcaSlicer profile point to different printers.
+- Manual moves now check known travel limits and report unconfirmed positions. Check the printer before trying again.
+
+Classic remains the default. To try the editor, choose **Settings → Appearance → Interface layout → Modern**, save, then open **Customize monitor** next to Settings.
+
 ## 1.18.0
 
 - Select the bed temperature in **Monitor** to set a target or turn heating off while the printer is idle. This feature is experimental on Adventurer 5M / 5M Pro, AD5X and Creator 5 / 5 Pro. Tested with simulators only. Check the targets on the printer before relying on them.

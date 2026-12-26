@@ -1,0 +1,676 @@
+// Real localized panel with simulated responses. No server, network or printer required.
+const {chromium} = require('playwright');
+const {execFileSync} = require('node:child_process');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const host = '192.0.2.31';
+const models = [
+  ...['3','3 Lite','3 Pro','3 Pro 2'].map(n => ['Adventurer '+n,'3']),
+  ...['4','4 Lite','4 Pro'].map(n => ['Adventurer '+n,'4']),
+  ['Adventurer 5M','5m'],['Adventurer 5M Pro','5m'],['AD5X','ad5x'],
+  ['Creator 5','creator'],['Creator 5 Pro','creator'],['Unknown',null]
+];
+const language = process.env.FF_CONTEXT_LANG || 'en';
+const html = execFileSync('python',['-B','-X','utf8','-c',
+  "from test_plugin import plugin as p;import sys;print(p.render_page(p.PAGE,sys.argv[1],printer=p.MONITOR_TITLE,defaultPrinter=sys.argv[2]))",
+  language,host],{cwd:__dirname,encoding:'utf8',maxBuffer:4*1024*1024});
+const origin = 'http://127.0.0.1:18771';
+const errors = [];
+let status, offline = false, bedToken = '', transfers = [], destination=host, fileCount=1, actionReply={};
+const printerStream='http://'+host+':8080/?action=stream';
+function fixture(model,family,state) {
+  const active = ['PRINTING','PAUSED','HEATING','PAUSING'].includes(state);
+  const creator = family === 'creator';
+  const hot = state === 'HEATING' ? 142 : active ? 214 : 25;
+  const legacy = ['3','4'].includes(family);
+  const materials = creator || family === 'ad5x' ? ['PETG','PLA','PLA',''].map((name,i)=>({
+    id:i+1,name,present:!!name,active:i===1&&active,color:['#e69a51','#73d8a7','#719be7',''][i]})) : [];
+  return {state,active,complete:state==='COMPLETED',family,info:{model,serial:'TEST123456'},
+    status:({PRINTING:'Printing',HEATING:'Heating',PAUSED:'Paused',PAUSING:'Pausing',
+      READY:'Ready',COMPLETED:'Completed',ERROR:'Error'})[state],file:active?'Corner bracket.3mf':'',
+    jobToken:'job-1',jobControls:!!family&&!legacy,percent:active?72:null,remaining:active?1080:null,
+    layer:active?92:null,layerTotal:128,elapsed:active?2670:null,observedAt:Date.now()/1000,
+    materials,materialFamily:family,fan:active?80:null,speed:active?100:null,
+    sensors:state==='ERROR'?{errorCode:'E7'}:{},light:creator||model.endsWith('5M Pro')?true:null,
+    tools:creator?[26,hot,29,25].map((actual,i)=>({actual,target:i===1&&active?215:0})):[],
+    chamber:model==='Creator 5 Pro'?{actual:37,target:40}:null,nozzle:creator?26:hot,nozzleTarget:active?215:0,
+    bed:active?59:25,bedTarget:active?60:0,fileCatalogRevision:1};
+}
+async function main(){
+  const browser = await chromium.launch({channel:'chrome',headless:true});
+  try {
+    const page = await browser.newPage({viewport:{width:1366,height:850},colorScheme:'dark'});
+    page.setDefaultTimeout(4500);
+    page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)});
+    await page.route('**/*',route=>{
+      const req=route.request(), url=new URL(req.url()), name=url.pathname.split('/').pop();
+      if(url.href===printerStream || url.href===printerStream+'&v=2')
+        return route.fulfill({path:path.join(__dirname,'camera-frame.jpg'),contentType:'image/jpeg'});
+      if(url.origin!==origin) {errors.push(url.origin);return route.abort();}
+      if(req.method()!=='GET'){
+        if(name==='action') {
+          transfers.push(req.postDataJSON().action);
+          return route.fulfill({json:actionReply});
+        }
+        transfers.push(name);
+        return route.fulfill({json:{}});
+      }
+      if(!name)return route.fulfill({body:html,contentType:'text/html; charset=utf-8'});
+      if(name==='status')return offline?route.fulfill({status:503,json:{error:'No response'}}):route.fulfill({json:status});
+      if(name==='files')return route.fulfill({json:{revision:1,files:Array.from({length:fileCount},(_,i)=>
+        ({id:String(i),name:i?'Part '+i+'.3mf':'Corner bracket.3mf',canPrint:true})),
+        printOptions:{printer:host,family:status.family,slots:status.materials,http:true,upload:status.info.model==='Adventurer 5M'}}});
+      if(name==='telemetry')return route.fulfill({json:{language,printers:[{current:true,host,name:status.info.model,
+        observedAt:status.observedAt,printing:status.active,bedClearToken:bedToken}],
+        cameraUrl:status.cameraUrl||'',profile:{host:destination},temperatures:Array.from({length:180},(_,i)=>({t:Date.now()-(180-i)*5000,
+          nozzle:status.nozzle+Math.sin(i),nozzleTarget:status.nozzleTarget,t1:26,fan:i<70?40:status.fan,
+          speed:status.speed,chamber:status.chamber?.actual,chamberTarget:status.chamber?.target,
+          t2:(status.tools[1]?.actual??25)+Math.sin(i),t3:29,t4:25,bed:status.bed+Math.cos(i),bedTarget:status.bedTarget}))}});
+      if(name==='fixture.jpg')return route.fulfill({path:path.join(__dirname,'camera-frame.jpg'),contentType:'image/jpeg'});
+      if(name==='history')return route.fulfill({json:{history:[]}});
+      return route.fulfill({status:404,json:{}});
+    });
+    await page.addInitScript(host=>{
+      if(sessionStorage.getItem('testReload'))return;
+      localStorage.clear();
+      localStorage.setItem('ff-display-settings',JSON.stringify({monitorLayout:'camera',theme:'dark',previews:false,chartRange:15}));
+      const key='flashforge-device-tab-camera-/'+host+'/';
+      localStorage.setItem(key,location.origin+'/fixture.jpg');
+      localStorage.setItem(key+'-on-print','1');
+    },host);
+    const visible = id => page.locator('#'+id).isVisible();
+    const phase = async value => page.waitForFunction(v=>el('monitor').dataset.phase===v,value);
+    const poll = async () => {
+      await page.waitForFunction(()=>!polling);
+      await page.evaluate(()=>updateStatus());
+      await page.waitForFunction(()=>!polling);
+    };
+    const layout = mode=>page.evaluate(mode=>{
+      display={...display,monitorLayout:mode};
+      applyDisplayStyles();applyMonitorLayout();drawChart();
+    },mode);
+    const capture = async name=>{
+      const unnamed=await page.evaluate(()=>[...document.querySelectorAll('#monitor button,header button')]
+        .filter(b=>b.checkVisibility() && !b.textContent.trim() && !b.title && !b.getAttribute('aria-label') && !b.getAttribute('aria-labelledby'))
+        .map(b=>b.id||b.className));
+      assert.deepEqual(unnamed,[],name+' icon labels '+unnamed.join(', '));
+      if(!process.env.FF_CONTEXT_SHOTS)return;
+      await page.evaluate(()=>scrollTo(0,0));
+      await page.screenshot({path:path.join(process.env.FF_CONTEXT_SHOTS,name+'.png'),fullPage:true});
+    };
+    for(const [model,family] of models){
+      status=fixture(model,family,'PRINTING');
+      await page.goto(origin+'/flashforge/');
+      await poll();
+      await phase('printing');
+      await page.waitForFunction(()=>fleetPrinters.length>0&&catalogLoaded);
+      assert.equal(await visible('materials'),!!status.materials.length,model);
+      assert.equal(await visible('nozzleCards'),family==='creator',model);
+      assert.equal(await visible('chamberReading'),model==='Creator 5 Pro',model);
+      assert.equal(await visible('pausePrint'),status.jobControls,model);
+      assert.equal(await page.evaluate(()=>temperaturesPanel.open), false,model);
+      assert.equal(await visible('quickLight'),status.light!==null,model);
+      if(['3','4'].includes(family))assert.doesNotMatch(await page.innerText('#jobControlHint'),/CheckCode/);
+      if(['Adventurer 5M','AD5X','Creator 5 Pro'].includes(model)){
+        await page.locator('#cameraImage').waitFor();
+        await capture(family+'-print');
+        const src = await page.locator('#cameraImage').getAttribute('src');
+        await page.click('#cameraFold');
+        assert.equal(await visible('cameraImage'),false);
+        assert.equal(await page.locator('#cameraImage').getAttribute('src'),src);
+        await page.click('#cameraFold');
+        assert.ok(await visible('cameraImage'));
+        await page.setViewportSize({width:360,height:720});
+        await capture(family+'-compact');
+        const pauseBox=await page.locator('#pausePrint').boundingBox();
+        assert.ok(pauseBox && pauseBox.y+pauseBox.height < 360);
+        await page.setViewportSize({width:1366,height:850});
+        if(family==='5m'){
+          await page.locator('#nozzleLabel').click();
+          await page.locator('#nozzlePlot').press('Home');
+          const sample=await page.innerText('#nozzleSample');
+          assert.match(sample,/°C/);
+          await page.locator('#nozzlePlot').press('ArrowRight');
+          assert.notEqual(await page.innerText('#nozzleSample'),sample);
+          await page.locator('#bedLabel').click();
+          await page.locator('#fanLabel').click();
+          await page.locator('#fanPlot').press('End');
+          assert.match(await page.innerText('#fanSample'),/80 %/);
+          assert.ok(await visible('nozzlePlot') && await visible('bedPlot'));
+          assert.ok(!await visible('temperaturesPanel'));
+          for(const k of ['nozzle','bed','fan']){
+            assert.ok(!await visible(k+'Trend'));
+            assert.ok(await page.locator('#'+k+'Trend + .chart-legend').isVisible());
+          }
+          await capture('readings');
+          await page.setViewportSize({width:360,height:720});
+          await page.waitForFunction(()=>!document.querySelector('#nozzleDetail .plot-head').hidden);
+          assert.ok(!await visible('nozzleTrend') && await visible('nozzlePlot'));
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+          await capture('narrow-graphs');
+          await page.setViewportSize({width:1366,height:850});
+          for(const key of ['bed','nozzle','fan']) await page.locator('#'+key+'Label').click();
+        }
+        if(family==='creator'){
+          assert.equal(await page.locator('#nozzleCards button[aria-expanded=true]').count(),0);
+          assert.equal(await page.locator('#nozzleCards button[data-has-target=true]').first().getAttribute('value'),'t2');
+          await page.locator('#nozzleCards button').nth(2).click();
+          assert.equal(await page.inputValue('#chartTool'),'t3');
+          assert.equal(await page.locator('#nozzleCards button[aria-expanded=true]').getAttribute('value'),'t3');
+          assert.equal(await page.locator('#nozzleCards [data-has-target=true]').getAttribute('value'),'t2');
+          assert.ok(await visible('nozzlePlot'));
+          await page.locator('#nozzlePlot').press('Home');
+          assert.match(await page.innerText('#nozzleSample'),/T3 29/);
+          await page.locator('#chamberLabel').click();
+          await page.locator('#chamberPlot').press('End');
+          assert.match(await page.innerText('#chamberSample'),/37 °C/);
+          await capture('creator-plots');
+          status.tools[0].target=210;
+          await poll();
+          assert.equal(await page.locator('#nozzleCards [data-has-target=true]').count(),2);
+          assert.equal(await page.locator('#nozzleCards [aria-expanded=true]').getAttribute('value'),'t3');
+          assert.match(await page.innerText('#nozzleDetail .chart-legend'),/T3/);
+          assert.equal(await page.locator('#nozzleDetail .target').count(),0);
+          assert.equal(await page.locator('#materials').evaluate(n=>n.parentElement.id),'printerTools');
+        }
+        if(family==='ad5x')assert.equal(await page.locator('#materials').evaluate(n=>n.parentElement.id),'printerTools');
+        for(const width of [320,820,840,1024,1366]){
+          await page.setViewportSize({width,height:850});
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),model+' '+width);
+          const frame=await page.locator('#camera').boundingBox();
+          const control=await page.locator('#cameraOpen').boundingBox();
+          assert.ok(control && frame && control.y>=frame.y && control.y+control.height<=frame.y+frame.height,
+            'camera settings inside video '+model+' '+width);
+        }
+        for(const [state,p] of [['PAUSING','paused'],['PAUSED','paused'],['HEATING','heating'],['ERROR','error'],['COMPLETED','complete'],['READY','ready']]){
+          status=fixture(model,family,state);
+          bedToken=state==='COMPLETED'?'bed-'+family:'';
+          await poll();await phase(p);
+          if(state==='PAUSING') assert.equal(await visible('jobControlHint'),true);
+          if(state==='PAUSED') {assert.equal(await visible('resumePrint'),true);assert.equal(await visible('remaining'),false);}
+          if(state==='ERROR')assert.equal(await visible('monitorIssue'),true);
+          if(state==='COMPLETED'){
+            await page.locator('#monitorClear').waitFor();
+            await page.locator('#monitorClear').click();
+            await page.locator('#monitorClear').waitFor({state:'hidden'});
+            assert.deepEqual(transfers.splice(0),['confirm-bed-clear']);
+          }
+          if(state==='READY'||state==='ERROR'||state==='HEATING')await capture(family+'-'+p);
+        }
+        offline=true;await poll();await phase('offline');
+        assert.equal(await visible('pausePrint'),false);
+        if(family==='5m')await capture('offline');
+        offline=false;await poll();await phase('ready');
+        if(family==='5m'){
+          await page.evaluate(()=>openPrint(files[0]));
+          assert.ok(await page.locator('#confirmPrint').isEnabled());
+          status=fixture(model,family,'PRINTING');
+          await poll();
+          assert.ok(await page.locator('#confirmPrint').isDisabled());
+          await page.locator('#dismissPrint').click();
+        }
+      }
+      await layout('classic');
+      assert.equal(await visible('nozzleCards'),false);
+      assert.equal(await visible('monitorIdentity'),false);
+      assert.equal(await page.locator('#jobPanel > #job').count(),1);
+      assert.equal(await page.locator('#printerTools > #materials').count(),1);
+      if(family==='creator')assert.equal(await visible('otherTools'),true);
+      if(model==='Adventurer 5M'){
+        status=fixture(model,family,'PAUSED');
+        await poll();
+        assert.ok(await visible('resumePrint'));
+        assert.equal(await visible('remaining'),false);
+        status.observedAt-=60;
+        await poll();await phase('offline');
+        assert.equal(await visible('resumePrint'),false);
+        status.observedAt=Date.now()/1000;
+        await poll();await phase('paused');
+        assert.ok(await visible('resumePrint'));
+      }
+      assert.deepEqual(errors,[]);
+    }
+    // Full idle dashboard, including stock camera migration, manual controls and a large catalog.
+    fileCount=150;
+    destination='192.0.2.45';
+    status=fixture('Adventurer 5M','5m','READY');
+    status.cameraUrl=printerStream;
+    const manual = {description:'Ready',groups:['motion','release','filament','nozzleHeat','calibration','timer'],
+      allowed:['home','release','x+1','x-1','y+1','y-1','x+10','x-10','y+10','y-10','z+1','z-1',
+        'z+10','z-10','heat0',...Array.from({length:101},(_,i)=>'heat'+(180+i)),'level','shaper','timer0'],tcpMotion:true,
+      zPart:'bed',position:{X:107,Y:0,Z:220},bounds:{X:[-110,110],Y:[-110,110],Z:[0,220]},
+      travelLimited:['x+10','z+1','z+10'],filamentNeedsHeat:true,timerValue:'0'};
+    status.manual=manual;
+    status.bedControl={canHeat:true,canOff:true,minTemp:30,maxTemp:100};
+    status.sampleStarted=1;
+    await page.goto(origin+'/flashforge/');
+    await poll();
+    await page.evaluate(() => {
+      localStorage.setItem(cameraStorageKey,'http://192.0.2.99:8080/?action=stream');
+      localStorage.removeItem(cameraStorageKey+'-mode');
+      cameraMode.value=cameraPreference(cameraStorageKey).mode;
+    });
+    await poll();
+    await page.waitForFunction(()=>catalogLoaded && reportedCameraSource && !el('cameraWatch').hidden);
+    assert.equal(await page.inputValue('#cameraMode'),'auto');
+    assert.equal(await page.evaluate(()=>jobCameraSource({current:true,host:selectedPrinter,cameraUrl:reportedCameraSource})),printerStream);
+    assert.equal(await page.evaluate(()=>el('files-section').open),false);
+    assert.match(await page.innerText('#filesSummary'),/150/);
+    const warning = page.locator('#deviceNotice');
+    assert.match(await warning.innerText(),/192\.0\.2\.31[\s\S]*192\.0\.2\.45/);
+    await warning.locator('button').click();
+    assert.match(await page.innerText('#infoBody'),/Wi-Fi/);
+    assert.ok(!(await page.innerText('#infoBody')).includes('\\n'));
+    await page.locator('#closeInfo').click();
+    assert.ok(await visible('bedTempForm') && await visible('heatTarget'));
+    await page.locator('#bedLabel').click();
+    assert.ok(await visible('bedPlot') && await visible('bedTempForm'));
+    assert.equal(await page.locator('#readingsPanel .temp-trigger').count(),0);
+    assert.ok(await visible('bedTempForm') && !await visible('bedTempDialog'));
+    assert.equal(await page.inputValue('#bedTempInput'),'60');
+    assert.ok(!await visible('bedPresets') && !await visible('nozzlePresets'));
+    await page.click('#bedTempInput');
+    assert.ok(await visible('bedPresets') && !await visible('nozzlePresets'));
+    await page.locator('#bedPresets button').first().click();
+    assert.ok(!await visible('bedPresets'));
+    assert.equal(await page.inputValue('#bedTempInput'),'45');
+    await page.locator('#bedLabel').click();
+    assert.ok(!await visible('bedPlot') && await visible('bedTempForm'));
+    for (const width of [320,840,1366]) {
+      await page.setViewportSize({width,height:850});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'bed '+width);
+      if(width===320)await capture('bed-compact');
+    }
+    await capture('bed-editor');
+    await page.fill('#bedTempInput','105');
+    assert.ok(await page.locator('#applyBedTemp').isDisabled());
+    assert.match(await page.innerText('#bedTempInputError'),/30.*100/);
+    assert.deepEqual(transfers,[]);
+    status.bedControl.canHeat=status.bedControl.canOff=false;
+    await poll();
+    for (const id of ['bedTempInput','applyBedTemp','bedTempOff']) assert.ok(await page.locator('#'+id).isDisabled());
+    status.bedControl.canHeat=status.bedControl.canOff=true;
+    await poll();
+    actionReply={state:'Printer confirmed the bed target.',outcome:'confirmed'};
+    await page.fill('#bedTempInput','55');
+    await page.press('#bedTempInput','Enter');
+    assert.deepEqual(transfers,[]);
+    await page.locator('#applyBedTemp').click();
+    await page.waitForFunction(()=>!bedPending);
+    assert.deepEqual(transfers.splice(0),['bed/55']);
+    await page.fill('#heatTarget','237');
+    await page.evaluate(()=>{const timer=el('manualTimer');timer.value='30';timer.onchange();});
+    status.info.serial='TEST654321';
+    await poll();
+    assert.equal(await page.inputValue('#bedTempInput'),'60');
+    assert.equal(await page.inputValue('#heatTarget'),'200');
+    assert.equal(await page.inputValue('#manualTimer'),'0');
+    const originalStatus = status;
+    for(const [name,family,limit] of [['AD5X','ad5x',100],['Creator 5 Pro','creator',110]]) {
+      status=fixture(name,family,'READY');
+      status.manual={description:'Ready',groups:['calibration'],allowed:['level']};
+      status.bedControl={canHeat:true,canOff:true,minTemp:30,maxTemp:limit};
+      await poll();
+      assert.ok(!await visible('heatTarget') && await visible('bedTempInput'),name);
+      assert.equal(await page.getAttribute('#bedTempInput','max'),String(limit));
+      await page.fill('#bedTempInput','105');
+      assert.equal(await page.locator('#applyBedTemp').isEnabled(),limit===110);
+    }
+    status=originalStatus;
+    status.info.serial='TEST123456';
+    await poll();
+    await page.locator('#bedLabel').click();
+    await layout('classic');
+    assert.equal(await visible('bedTempForm'),false);
+    assert.equal(await page.locator('#bedSetButton svg').isVisible(),false);
+    await page.locator('#bedSetButton').click();
+    assert.ok(await visible('bedTempDialog'));
+    await page.locator('#dismissBedTemp').click();
+    await layout('camera');
+    await page.locator('#bedLabel').click();
+    await page.click('#heatTarget');
+    assert.ok(await visible('nozzlePresets') && !await visible('bedPresets'));
+    await page.click('#nozzlePresets button[value="180"]');
+    assert.ok(await visible('heatTarget'));
+    assert.equal(await page.inputValue('#heatTarget'),'180');
+    assert.ok(await page.locator('#manualPanel #heatTarget').count());
+    assert.ok(await visible('filamentTitle') && await visible('calibrationPanel') && await visible('timerPanel'));
+    assert.deepEqual(transfers,[]);
+    await capture('heat-controls');
+    await capture('5m-idle');
+    await page.locator('#cameraWatch').click();
+    await page.locator('#cameraImage').waitFor();
+    assert.equal(await page.evaluate(()=>directCameraSource),printerStream);
+    status.cameraUrl=printerStream+'&v=2';
+    await poll();
+    await page.waitForFunction(url=>directCameraSource===url && !cameraImage.hidden,status.cameraUrl);
+    status.cameraUrl='';
+    await poll();
+    await page.locator('#camera').waitFor({state:'hidden'});
+    assert.equal(await visible('cameraWatch'),false);
+    await page.click('#cameraOpen');
+    await page.selectOption('#cameraMode','custom');
+    await page.fill('#cameraUrl',origin+'/fixture.jpg');
+    await page.click('#cameraStart');
+    await page.click('#cameraSettingsClose');
+    status.cameraUrl=printerStream;
+    await poll();
+    await page.waitForFunction(()=>!cameraImage.hidden);
+    assert.equal(await page.evaluate(()=>directCameraSource),origin+'/fixture.jpg');
+    await page.evaluate(()=>stopCamera());
+    await page.click('#cameraOpen');
+    await page.selectOption('#cameraMode','auto');
+    await page.click('#cameraSettingsClose');
+    destination=host;
+    await poll();
+    await warning.waitFor({state:'hidden'});
+    // A taller list should use the released space without losing selection or focus.
+    const settle = () => page.evaluate(async()=>{for(let i=0;i<6;i++)await new Promise(requestAnimationFrame)});
+    await page.setViewportSize({width:1366,height:850});
+    await page.click('#files-section summary .foldable-title');
+    await settle();
+    const list=page.locator('#files');
+    await list.locator('button').nth(1).click();
+    await settle();
+    const original=await list.boundingBox();
+    const count=await list.locator('button').count();
+    await capture('files-normal');
+    await page.click('#editWorkspace',{timeout:3000});
+    await capture('workspace-editor');
+    await page.click('#workspaceCancel');
+    await page.click('#nozzleLabel');
+    await settle();await capture('nozzle');
+    await page.click('#nozzleLabel');
+    await settle();
+    await page.click('#readouts-title');
+    await settle();
+    const larger=await list.boundingBox();
+    assert.ok(larger.height<=original.height+1);
+    assert.ok(await list.locator('button').count()<=count);
+    assert.equal(await list.locator('[aria-pressed=true]').getAttribute('data-file-id'),'1');
+    await capture('files-expanded');
+    await page.click('#files-section .workspace-toggle');
+    await settle();
+    await capture('files-wide');
+    assert.ok((await list.boundingBox()).width>1200);
+    assert.ok(await visible('job-title'));
+    await page.keyboard.press('Escape');
+    await settle();
+    assert.equal(await list.locator('[aria-pressed=true]').getAttribute('data-file-id'),'1');
+    await page.click('#files-section summary .foldable-title');
+    await page.click('#readouts-title');
+    await page.click('#readingsPanel .workspace-toggle');
+    await settle();
+    assert.ok((await page.locator('#readingsPanel').boundingBox()).width>1200);
+    await page.keyboard.press('Escape');
+    await settle();
+    assert.ok(!await visible('files'));
+    await page.click('#files-section .workspace-toggle');
+    await settle();
+    assert.ok(await visible('files'));
+    await page.keyboard.press('Escape');
+    await settle();
+    assert.ok(!await visible('files'));
+    await capture('5m-workspace');
+    await page.setViewportSize({width:1024,height:920});
+    status.fan=0;
+    await poll();
+    await page.locator('#nozzleLabel').click();
+    await page.locator('#bedLabel').click();
+    await page.locator('#nozzlePlot').press('End');
+    assert.equal(await page.locator('#readingsPanel select:visible').count(),1);
+    await page.selectOption('#readingsRange','5');
+    assert.equal(await page.inputValue('#chartRange'),'5');
+    await page.selectOption('#readingsRange','15');
+    await capture('5m-readings');
+    assert.ok(await visible('bedTempForm') && await visible('bedPlot'));
+    await capture('bed-with-plots');
+    assert.ok(await visible('heatTarget'));
+    await page.locator('#calibrationPanel summary').click();
+    await page.locator('#timerPanel summary').click();
+    assert.ok(await visible('manualTimer') && await visible('heatTarget') && await visible('filamentTitle'));
+    assert.ok(await page.locator('[data-manual="level"]').isVisible());
+    assert.deepEqual(transfers,[]);
+    await page.setViewportSize({width:1366,height:850});
+    await capture('5m-controls');
+    for (const width of [320,820,840,1024,1366]) {
+      await page.setViewportSize({width,height:850});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'open controls '+width);
+    }
+    const heat = page.locator('#manualBody [data-heat]');
+    for (const invalid of ['','0','179','281','235.5']) {
+      await page.fill('#heatTarget',invalid);
+      assert.ok(await heat.isDisabled(),invalid);
+    }
+    await page.fill('#heatTarget','235');
+    await poll();
+    assert.equal(await page.inputValue('#heatTarget'),'235');
+    assert.deepEqual(transfers,[]);
+    await capture('editing');
+    await page.press('#heatTarget','Enter');
+    assert.deepEqual(transfers,[]);
+    assert.ok(!await visible('nozzlePresets') && !await visible('bedPresets'));
+    await capture('5m-heaters');
+    await heat.click();
+    await page.waitForFunction(()=>!manualPending);
+    assert.deepEqual(transfers.splice(0),['manual/heat235']);
+    await page.locator('#timerPanel [data-timer]').click();
+    await page.waitForFunction(()=>!manualPending);
+    assert.deepEqual(transfers.splice(0),['manual/timer0']);
+    await page.locator('#calibrationPanel summary').click();
+    await page.locator('#timerPanel summary').click();
+    status.active=true;status.state='PRINTING';
+    await poll();
+    for (const id of ['bedTempForm','heatTarget','timerPanel','filamentTitle','calibrationPanel']) assert.ok(!await visible(id),id);
+    assert.equal(await page.locator('#bedSetButton').count(),0);
+    assert.ok(!await visible('nozzlePlot') && !await visible('bedPlot'));
+    status.active=false;status.state='READY';
+    await poll();
+    await page.evaluate(()=>{ display.monitorChart=false; applyDisplayStyles(); drawChart(); });
+    assert.ok(!await visible('nozzlePlot') && !await visible('readingsRange'));
+    assert.ok(await visible('bedTempForm'));
+    assert.ok(await visible('heatTarget') && await visible('bedTempForm'));
+    await page.evaluate(()=>{ display.monitorChart=true; applyDisplayStyles(); drawChart(); });
+    await layout('classic');
+    assert.equal(await page.locator('#manualBody select#heatTarget option').count(),6);
+    assert.equal(await page.locator('#nozzlePresets').count(),0);
+    assert.equal(await page.locator('#manualBody #manualTimer').count(),1);
+    await layout('camera');
+    await page.locator('#nozzleLabel').click();
+    await page.locator('#bedLabel').click();
+    const pad=page.locator('.jog-pad'), plus=pad.locator('[data-jog="x+"]');
+    for (const mode of ['classic','camera']) {
+      await layout(mode);
+      await page.locator('#jogStep input[value="10"]').check({force:true});
+      assert.ok(await plus.isDisabled());
+      assert.match(await plus.getAttribute('title'),/X\+ ≤ 3 mm/);
+      assert.ok(await page.locator('[data-z-step="-1"]').isDisabled());
+      await pad.press('Shift+ArrowRight');
+      await page.evaluate(()=>sendManual('x+10'));
+      assert.deepEqual(transfers,[]);
+      await page.locator('#jogStep input[value="1"]').check({force:true});
+      assert.ok(await plus.isEnabled());
+      actionReply={state:'Move sent to the printer.',outcome:'accepted',acceptedAt:2,motion:{axis:'X',start:107,target:108}};
+      await pad.press('ArrowRight');
+      await page.waitForFunction(()=>pendingMotion && !manualPending);
+      assert.equal(await visible('operation'),false);
+      if(mode==='camera')await capture('5m-motion');
+      assert.match(await page.innerText('#manualActivity'),/107 → 108/);
+      assert.ok(await plus.isDisabled());
+      manual.position.X=108;
+      await poll(); // old sample, even though its position happens to match
+      assert.ok(await plus.isDisabled());
+      status.sampleStarted=3;
+      await poll();
+      assert.match(await page.innerText('#manualActivity'),/✓/);
+      assert.equal(await visible('homeAdvice'),false);
+      assert.deepEqual(transfers.splice(0),['manual/x+1']);
+      status.sampleStarted=1;
+      manual.position.X=107;
+      await poll();
+      await page.evaluate(()=>sendManual('x+1'));
+      status.sampleStarted=3;
+      await poll();
+      assert.equal(await visible('homeAdvice'),false);
+      await page.evaluate(()=>finishMotion(false,true));
+      assert.ok(await visible('homeAdvice'));
+      assert.match(await page.innerText('#homeAdvice'),/Home|В ноль/);
+      if(mode==='camera') {
+        assert.ok(!await visible('operation'));
+        assert.equal(await page.locator('#manualPanel[data-home-needed]').count(),1);
+        await capture('5m-home-advice');
+        for(const width of [320,1024,1366]) {
+          await page.setViewportSize({width,height:850});
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'home advice '+width);
+        }
+      }
+      assert.deepEqual(transfers.splice(0),['manual/x+1']);
+      manual.position.X=108;
+      status.sampleStarted=4;
+      await poll();
+      assert.equal(await visible('homeAdvice'),false);
+      status.sampleStarted=1;
+      manual.position.X=107;
+      await poll();
+    }
+    await page.evaluate(()=>sendManual('x+1'));
+    offline=true;
+    await poll();
+    assert.equal(await page.evaluate(()=>pendingMotion),null);
+    assert.equal(await visible('homeAdvice'),false);
+    assert.equal(await visible('bedTempForm'),false);
+    offline=false;
+    await poll();
+    assert.doesNotMatch(await page.innerText('#manualActivity'),/✓/);
+    assert.deepEqual(transfers.splice(0),['manual/x+1']);
+    status.state='HOMING';
+    status.status='Homing…';
+    await poll();await phase('motion');
+    assert.equal(await visible('operation'),true);
+    status.state='CALIBRATING';
+    status.status='Calibrating';
+    status.calibration={key:'shaper',phase:'running'};
+    manual.allowed=[];
+    manual.description='Locked · printer must be idle';
+    await poll();
+    await phase('calibration');
+    assert.equal(await visible('jobFile'),false);
+    assert.ok(await plus.isDisabled());
+    await page.locator('#manualPanel summary').click();
+    assert.equal(await visible('operation'),true);
+    assert.match(await page.innerText('#operation'),/Шейпер|Input shaper/);
+    await capture('5m-calibration');
+    status.calibration={key:null,phase:'running'};
+    await poll();
+    assert.doesNotMatch(await page.innerText('#operation'),/Шейпер|Input shaper/);
+    await page.locator('#manualPanel summary').click();
+    for(const width of [320,820,840,966,1200,1366]) {
+      await page.setViewportSize({width,height:850});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'manual '+width);
+      assert.ok((await page.locator('#operation').boundingBox()).y<400);
+    }
+    // Exercise the real editor, including reloading a second device on the same origin.
+    status=fixture('Adventurer 5M','5m','READY');
+    status.manual={...manual,description:'Ready',allowed:['home','heat0','heat200','level','timer0']};
+    status.bedControl={canHeat:true,canOff:true,minTemp:30,maxTemp:100};
+    const openEditor=()=>page.click('#editWorkspace',{timeout:3500});
+    const saveLayout=async()=>{await page.click('#workspaceSave'); await settle();};
+    const edit=(id,action)=>page.click('[data-item="'+id+'"] [data-action="'+action+'"]',{timeout:2500});
+    const panelSide=id=>page.evaluate(id=>el(id).closest('.workspace-column').id,id);
+    await poll();await settle();
+    await openEditor();
+    await page.click('#workspaceReset');
+    await saveLayout();
+    await openEditor();
+    await page.dragAndDrop('[data-item="readings"] strong','[data-item="camera"]',{targetPosition:{x:12,y:4}});
+    assert.deepEqual(await page.evaluate(()=>draft.columns[0]),['job','readings','camera','files']);
+    await edit('readings','up');
+    await edit('files','switch');
+    await edit('files','fold');
+    await edit('camera','show');
+    await edit('manual','fold');
+    await edit('timer','show');
+    const grip=await page.locator('#workspaceDivider').boundingBox();
+    const columns=await page.locator('#workspaceLists').boundingBox();
+    await page.mouse.move(grip.x+grip.width/2,grip.y+50);
+    await page.mouse.down();
+    await page.mouse.move(columns.x+columns.width*.48,grip.y+50,{steps:10});
+    await page.mouse.up();
+    assert.equal(await page.inputValue('#workspaceWidth'),'48');
+    await capture('workspace-edited');
+    await saveLayout();
+    assert.equal(await panelSide('readingsPanel'),'jobPanel');
+    assert.equal(await panelSide('files-section'),'printerTools');
+    assert.ok(!await visible('cameraBar') && !await visible('manualBody') && !await visible('timerPanel'));
+    assert.ok(await visible('files'));
+    assert.ok((await page.locator('#readingsPanel').boundingBox()).y < (await page.locator('#job').boundingBox()).y);
+    const ratio=async()=>page.evaluate(()=>el('jobPanel').offsetWidth/el('monitor').offsetWidth);
+    assert.ok(Math.abs(await ratio()-.48)<.02);
+    await capture('custom-layout');
+    await openEditor();
+    await page.click('#workspaceReset');
+    await page.keyboard.press('Escape');
+    await settle();
+    assert.equal(await panelSide('readingsPanel'),'jobPanel');
+    await page.evaluate(()=>sessionStorage.setItem('testReload','1'));
+    const reloadAt=async printer=>{
+      await page.goto(origin+'/flashforge/?printer='+printer);
+      await poll();await settle();
+    };
+    await reloadAt('192.0.2.52');
+    assert.equal(await panelSide('readingsPanel'),'printerTools');
+    assert.ok(Math.abs(await ratio()-.62)<.02);
+    await openEditor();
+    await edit('camera','switch');
+    await edit('job','switch');
+    await edit('manual','switch');
+    await page.locator('#workspaceWidth').fill('68');
+    await saveLayout();
+    assert.equal(await panelSide('camera'),'printerTools');
+    assert.equal(await panelSide('job'),'printerTools');
+    assert.equal(await panelSide('manualPanel'),'jobPanel');
+    assert.ok(await visible('bedTempInput'));
+    for (const width of [840,1024,1366]) {
+      await page.setViewportSize({width,height:850});await settle();
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'custom width '+width);
+    }
+    await reloadAt(host);
+    assert.equal(await panelSide('readingsPanel'),'jobPanel');
+    assert.ok(!await visible('manualBody') && !await visible('cameraBar'));
+    assert.ok(Math.abs(await ratio()-.48)<.02);
+    await layout('classic');
+    assert.ok(!await visible('editWorkspace'));
+    assert.equal(await page.locator('#jobPanel > #job').count(),1);
+    assert.equal(await page.locator('#monitor > .monitor-main > #readingsPanel').count(),1);
+    await layout('camera');
+    await openEditor();
+    await edit('job','show');
+    await saveLayout();
+    assert.ok(!await visible('job'),'hidden idle job');
+    status=fixture('Adventurer 5M','5m','PRINTING');
+    await poll();
+    assert.ok(await visible('pausePrint') && await visible('cancelPrint'));
+    assert.equal(await page.locator('#cameraImage').getAttribute('src'),null);
+    status=fixture('Adventurer 5M','5m','ERROR');
+    await poll();
+    assert.ok(await visible('monitorIssue'));
+    await openEditor();
+    await page.click('#workspaceReset');
+    await saveLayout();
+    assert.equal(await panelSide('readingsPanel'),'printerTools');
+    assert.equal(await panelSide('files-section'),'jobPanel');
+    assert.ok(Math.abs(await ratio()-.62)<.02);
+    await page.setViewportSize({width:320,height:680});
+    await openEditor();await capture('editor-narrow');
+    assert.ok(await page.evaluate(()=>el('workspaceEditor').scrollWidth<=el('workspaceEditor').clientWidth));
+    await page.click('#workspaceCancel');
+    await page.evaluate(()=>localStorage.setItem(workspaceKey(),JSON.stringify({columns:[['job','job'],['unknown']],width:200,hidden:[]})));
+    await reloadAt(host);
+    assert.equal(await panelSide('readingsPanel'),'printerTools');
+    assert.equal(await page.locator('#monitor #job').count(),1);
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(transfers,[]);
+    console.log('PASS: 12 recognized models + unknown, both layouts, camera sources, destination, manual commands and recovery');
+  } finally {await browser.close();}
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

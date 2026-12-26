@@ -2,7 +2,19 @@
 
 [Quick start](../README.md#quick-start)
 
-Open **Camera** on the monitor. For a direct MJPEG feed, check the stream URL and select **Connect**. Verify that a frame appears. A reported address alone does not confirm playback.
+In **Modern**, choose **Watch** when the printer reports its camera address.
+On a 5M with a USB camera, enable the camera on the printer and configure
+CheckCode in the plugin. **Printer camera · Auto** follows the current printer.
+Wait for a picture to confirm playback.
+
+For an external MJPEG camera, choose **Camera → Other source**, enter the
+HTTP or HTTPS address and select **Connect**. This overrides automatic
+detection for this printer. Switching back to Auto keeps the custom address
+available. Older saved addresses ending in `:8080/?action=stream` start in Auto.
+
+In **Classic**, **Camera → Connect** uses the prefilled printer address.
+Type a different address to use an external camera, or clear the field to
+return to the detected source.
 
 In the monitor's **Camera** dialog, enable **Only during an active print**
 to start the configured stream during a job and stop it when the printer

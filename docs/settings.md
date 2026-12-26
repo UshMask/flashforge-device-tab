@@ -6,16 +6,49 @@ Choose **Settings → Appearance → Interface layout**. Classic is the default.
 
 ## Choosing an interface layout
 
-**Classic** keeps the familiar dashboard. In **Monitor**, **Modern** gives a connected
-camera most of the available width. With no stream, the Camera button takes
-one row. Job progress, time left and readings stay together. The short
-temperature traces cover the last five minutes. Expand **Temperatures** for
-the full chart and range controls.
+**Classic** keeps the familiar dashboard. **Modern** starts with the job,
+camera and printer files on the left. Readings sit below manual controls on
+the right. Expand **Printer Files** or **Readings** to full width and press
+Esc to return.
 
-**Printer Files** starts open. On supported printers, manual controls start
-open above the files when idle. While printing or paused, Modern folds
-and locks manual controls. Your previous choice returns when the job ends.
-Each layout remembers its own expanded sections on this device.
+### Customize monitor
+
+Use the layout icon next to **Settings**. Drag a block by its name or use
+the arrows. The eye toggles visibility. The fold button sets the opening
+state for collapsible sections. Drag the divider or slider to resize columns.
+**Save** applies the layout to the selected printer on this computer.
+**Reset appearance** followed by **Save** restores the default layout.
+
+![Customize monitor](orca-cloud/07-workspace.png)
+
+Active print controls and alerts stay available even when the job is hidden.
+Narrow windows stack the columns. Available blocks depend on the printer.
+
+- **AD5X** shows IFS slots in **Materials** when available.
+- **Creator 5 and 5 Pro** show nozzle temperatures separately from material slots.
+  Choose T1–T4 to inspect a graph. This does not change tools or identify the active nozzle.
+
+In **Readings**, expand a row to see its history. Solid lines show measurements.
+Dashed lines show targets. Hover, tap or use the arrow keys for exact values. Open several rows to compare the same time range.
+Change the period for all open graphs in the **Readings** header.
+
+In **Manual control**, choose a nozzle or bed target and select **Heat**.
+On 5M and 5M Pro with TCP control, enter a whole number from 180 to 280 °C for the nozzle.
+Focus the field to see presets. A preset fills the field. Enter moves focus to **Heat** without sending a command. **Off** switches off the
+selected heater. Available controls depend on the printer and firmware.
+
+**Manual control**, **Calibration** and **Auto shutdown** fold independently.
+The monitor remembers panel choices per printer, with separate camera, readings
+and file views for idle and active jobs. Manual controls lock during printing.
+
+The status card shows calibration and movement even with the controls folded.
+Both layouts block steps beyond known travel limits, including arrow shortcuts.
+After a jog, wait for a fresh position. If the result is unconfirmed, check the
+printer before trying again. The plugin never repeats a move automatically.
+
+If the monitor and OrcaSlicer point to different printers, **Check destination**
+shows where to verify the address. Switching the monitor keeps OrcaSlicer's
+send profile unchanged.
 
 In **All printers**, Modern puts each printer on a card with a large camera
 or model preview, progress, time left and compact readings. The status filters,
@@ -26,22 +59,24 @@ When available during a job, the plugin saves the printer's estimate in grams
 for the entire file. This estimate can exceed actual use for a cancelled job.
 Older records without an estimate show a dash.
 
-Both layouts share a dark palette. Choose **Light**, **Dark** or **Match
+Choose **Light**, **Dark** or **Match
 OrcaSlicer**. The last option follows the system when the host does not
 report its theme. The former system-only preference now follows OrcaSlicer.
 
 FlashForge uses the built-in **Printer** tab for FlashForge profiles by default.
+When changing the printer IP in OrcaSlicer, use the same address as in the
+plugin settings. Leave **Web UI** blank. The plugin attaches the monitor
+automatically without changing the address used for printing.
 Choose the separate **FlashForge** tab in **Settings → Monitor → Tab placement**,
-save, then restart OrcaSlicer. Turn on **Temperatures** to choose scales and
-visible lines. Set the time range directly on the expanded chart. The
-plugin remembers the range when you turn the chart off.
+save, then restart OrcaSlicer. **Reading charts** controls the graphs and
+visible temperature lines. Classic also offers shared or separate scales.
 
 [Monitor settings for temperature plots and readings](orca-cloud/06-monitor-settings.png)
 
 ## Preferences
 
-**Appearance → Export preferences** saves layout, camera display preferences,
-tab placement and notification choices as JSON. It excludes connection details,
+**Appearance → Export preferences** saves the interface style, camera display preferences,
+tab placement and notification choices as JSON. It excludes per-printer block arrangements, connection details,
 camera URLs and history. **Import preferences** loads the JSON into the
 settings form. Save to apply, or cancel to discard. Import never changes
 retention. **Reset appearance** restores display defaults while keeping

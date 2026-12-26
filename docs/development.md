@@ -9,11 +9,13 @@ Run these commands from the repository root.
 ```powershell
 python -m unittest discover -s tests
 node --test tests/panel-regressions.test.cjs tests/ux-fixes.test.cjs
+node tests/context-monitor-browser.cjs
 node tests/fleet-upload-browser.cjs
 node tests/camera-browser.cjs
 ```
 
-The two browser scripts require Playwright and Chrome.
+The browser scripts require Playwright and Chrome. The context test renders the
+real panel with intercepted requests for all recognized models and an unknown device.
 The tests use an Adventurer fixture with both transports and a Creator fixture
 with HTTP only. They exercise status, files, thumbnails, job controls, LAN mode
 and credential errors, history, settings and the Device page bridge.
