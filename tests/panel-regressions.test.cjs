@@ -9,6 +9,8 @@ const script = source.split('<script>')[1].split('</script>')[0];
 const localization = source.split("UI_TRANSLATION_SCRIPT = r'''")[1].split("'''")[0];
 
 function panelContext(values) {
+  const zLabel = values?.el?.('zPart');
+  if (zLabel) zLabel.dataset ??= {};
   const document = {documentElement:{lang:'en'},
     getElementById:() => ({textContent:'{"messages":{},"states":{}}'})};
   const t = vm.runInNewContext(localization + '\nt', {document});

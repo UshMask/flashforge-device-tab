@@ -1,5 +1,11 @@
 ﻿# Changelog
 
+## 1.19.1
+
+- Modern keeps familiar control panels in place when the printer goes offline. Controls stay disabled until fresh printer data confirms which actions are available.
+- The nozzle and bed now use consistent icons and graph colors in Readings, Manual control and All printers. The Z axis shows which part moves on your model.
+- Updated the chamber, calibration and settings icons. Classic retains its existing appearance.
+
 ## 1.19.0
 
 - Customize Modern for each printer. Move or hide blocks, adjust column widths and choose which sections start collapsed. Print controls and alerts remain available during a job.

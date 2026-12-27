@@ -56,13 +56,13 @@ async function main(){
         return route.fulfill({json:{}});
       }
       if(!name)return route.fulfill({body:html,contentType:'text/html; charset=utf-8'});
-      if(name==='status')return offline?route.fulfill({status:503,json:{error:'No response'}}):route.fulfill({json:status});
+      if(name==='status')return offline?route.fulfill({status:503,json:{error:'TCP connection failed. For Creator 5 / 5 Pro, set the serial number and CheckCode.',errorKind:'auth'}}):route.fulfill({json:status});
       if(name==='files')return route.fulfill({json:{revision:1,files:Array.from({length:fileCount},(_,i)=>
         ({id:String(i),name:i?'Part '+i+'.3mf':'Corner bracket.3mf',canPrint:true})),
         printOptions:{printer:host,family:status.family,slots:status.materials,http:true,upload:status.info.model==='Adventurer 5M'}}});
       if(name==='telemetry')return route.fulfill({json:{language,printers:[{current:true,host,name:status.info.model,
         observedAt:status.observedAt,printing:status.active,bedClearToken:bedToken}],
-        cameraUrl:status.cameraUrl||'',profile:{host:destination},temperatures:Array.from({length:180},(_,i)=>({t:Date.now()-(180-i)*5000,
+        cameraUrl:status.cameraUrl||'',profile:{host:destination},temperatures:offline?[]:Array.from({length:180},(_,i)=>({t:Date.now()-(180-i)*5000,
           nozzle:status.nozzle+Math.sin(i),nozzleTarget:status.nozzleTarget,t1:26,fan:i<70?40:status.fan,
           speed:status.speed,chamber:status.chamber?.actual,chamberTarget:status.chamber?.target,
           t2:(status.tools[1]?.actual??25)+Math.sin(i),t3:29,t4:25,bed:status.bed+Math.cos(i),bedTarget:status.bedTarget}))}});
@@ -230,6 +230,55 @@ async function main(){
       }
       assert.deepEqual(errors,[]);
     }
+    // First launch without any live readings. No inferred capability can grant control.
+    offline=true;
+    status=fixture('Adventurer 5M','5m','READY');
+    await page.goto(origin+'/flashforge/');
+    await page.waitForFunction(()=>fleetPrinters.length>0);
+    await poll();await phase('offline');
+    for(const id of ['manualPanel','bedTempForm','heatTarget','calibrationPanel','timerPanel'])
+      assert.ok(await visible(id),'cold offline '+id);
+    assert.doesNotMatch(await page.getAttribute('#status','title'),/Creator|CheckCode/);
+    const lockedControls = async () => {
+      assert.deepEqual(await page.locator('#manualPanel :enabled,#timerPanel :enabled,#calibrationPanel :enabled')
+        .evaluateAll(nodes=>nodes.filter(n=>n.id!=='dismissBedTemp' && n.matches('button,input,select')).map(n=>n.id||n.outerHTML.slice(0,60))),[]);
+    };
+    await lockedControls();
+    await page.evaluate(()=>{readingPlots.get('bed').open=true;drawInlinePlots()});
+    assert.ok(!await visible('bedPlot') && !await visible('readingsRange'));
+    await capture('cold-offline');
+    // Keep an offline editor open during normal polling, but never inherit allowed commands.
+    await page.click('#editWorkspace');
+    await poll();
+    assert.ok(await visible('workspaceEditor'));
+    await page.click('#workspaceCancel');
+    await layout('classic');
+    assert.ok(!await visible('manualPanel'));
+    await layout('camera');
+    await lockedControls();
+    // A cached layout must also work for a custom name, and must be scoped to one address.
+    await page.evaluate(host=>{
+      sessionStorage.setItem('testReload','1');
+      localStorage.setItem('ff-controls:1:'+host,JSON.stringify({
+        groups:['motion','calibration'],zPart:'bed',bed:false,allowed:['home']
+      }));
+    },host);
+    status=fixture('Workshop','5m','READY');
+    await page.reload();await page.waitForFunction(()=>fleetPrinters.length>0);
+    await poll();await phase('offline');
+    assert.ok(await visible('manualPanel') && await visible('calibrationPanel'));
+    assert.ok(!await visible('timerPanel') && !await visible('bedTempForm'));
+    await lockedControls();
+    await page.evaluate(()=>sendManual('home'));
+    assert.deepEqual(transfers,[]);
+    await page.evaluate(()=>sessionStorage.removeItem('testReload'));
+    status=fixture('Creator 5 Pro','creator','READY');
+    await page.reload();await page.waitForFunction(()=>fleetPrinters.length>0);
+    await poll();await phase('offline');
+    assert.match(await page.getAttribute('#status','title'),/CheckCode/);
+    assert.ok(!await visible('heatTarget') && await visible('bedTempForm'));
+    await lockedControls();
+    offline=false;
     // Full idle dashboard, including stock camera migration, manual controls and a large catalog.
     fileCount=150;
     destination='192.0.2.45';
@@ -321,6 +370,7 @@ async function main(){
     await poll();
     await page.locator('#bedLabel').click();
     await layout('classic');
+    assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.mc-level')).maskImage.includes('image/png')),true);
     assert.equal(await visible('bedTempForm'),false);
     assert.equal(await page.locator('#bedSetButton svg').isVisible(),false);
     await page.locator('#bedSetButton').click();
@@ -336,8 +386,43 @@ async function main(){
     assert.ok(await page.locator('#manualPanel #heatTarget').count());
     assert.ok(await visible('filamentTitle') && await visible('calibrationPanel') && await visible('timerPanel'));
     assert.deepEqual(transfers,[]);
+    await page.evaluate(async () => {
+      const before = selector => getComputedStyle(document.querySelector(selector),'::before');
+      const mask = selector => before(selector).maskImage;
+      for (const [label,heater] of [['#bedLabel','.bed-label'],['#nozzleLabel','.nozzle-label']]) {
+        if (mask(label) !== mask(heater) || before(label).backgroundColor !== before(heater).backgroundColor
+          || before(label).backgroundColor !== getComputedStyle(document.querySelector(label.replace('Label','Trend'))).color)
+          throw Error('Inconsistent heater symbol: '+label);
+      }
+      if (mask('#bedLabel') === mask('#nozzleLabel')) throw Error('Indistinguishable heaters');
+      for (const name of ['bed','nozzle','chamber','gear','platform','level','shaper','up','clear']) {
+        const url = getComputedStyle(document.documentElement).getPropertyValue('--icon-'+name).trim();
+        const img = new Image();
+        img.src = url.slice(5,-2);
+        await img.decode();
+      }
+      if (getComputedStyle(document.querySelector('.jog-pad'),'::after').maskImage !== mask('#nozzleLabel'))
+        throw Error('Inconsistent XY nozzle');
+      const z = '.z-row .motion-buttons';
+      if (before(z).visibility !== 'visible' || mask(z) === mask('#nozzleLabel')) throw Error('Missing platform');
+      renderMovingPart('nozzle');
+      if (mask(z) !== mask('#nozzleLabel')) throw Error('Missing moving nozzle');
+      renderMovingPart(manual.zPart);
+    });
     await capture('heat-controls');
     await capture('5m-idle');
+    if (process.env.FF_CONTEXT_SHOTS) {
+      const setTheme = theme => page.evaluate(value => {
+        const previous = display.theme;
+        display.theme = value;
+        applyDisplayStyles();
+        drawChart();
+        return previous;
+      },theme);
+      const originalTheme = await setTheme('light');
+      await capture('5m-light');
+      await setTheme(originalTheme);
+    }
     await page.locator('#cameraWatch').click();
     await page.locator('#cameraImage').waitFor();
     assert.equal(await page.evaluate(()=>directCameraSource),printerStream);
@@ -538,9 +623,18 @@ async function main(){
     await poll();
     assert.equal(await page.evaluate(()=>pendingMotion),null);
     assert.equal(await visible('homeAdvice'),false);
-    assert.equal(await visible('bedTempForm'),false);
+    assert.equal(await visible('bedTempForm'),true);
+    await lockedControls();
+    await page.evaluate(()=>{temperatures=[];readingPlots.get('bed').open=true;drawInlinePlots()});
+    assert.ok(!await visible('bedPlot') && !await visible('readingsRange'));
+    assert.equal(await page.evaluate(()=>readingPlots.get('bed').open),true);
+    await page.evaluate(()=>sendManual('home'));
     offline=false;
     await poll();
+    await page.evaluate(()=>{temperatures=[{t:Date.now(),bed:24}];drawInlinePlots()});
+    assert.ok(await visible('bedPlot') && await visible('readingsRange'));
+    assert.ok(await page.locator('#bedTempInput').isEnabled());
+    assert.ok(await page.locator('#manualPanel [data-manual="home"]').isEnabled());
     assert.doesNotMatch(await page.innerText('#manualActivity'),/✓/);
     assert.deepEqual(transfers.splice(0),['manual/x+1']);
     status.state='HOMING';
