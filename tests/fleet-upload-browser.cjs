@@ -21,7 +21,7 @@ async function main() {
     const html = await (await fetch(pageUrl)).text();
     const a = '127.0.0.1', b = '127.0.0.2';
     const transfers = [], errors = [], catalogs = [];
-    let readingDelay = 0;
+    let readingDelay = 0, profile = {key:'one',host:''};
     let printers = [{host:a,name:'Printer A',code:''}, {host:b,name:'Printer B',code:''}];
     browser = await chromium.launch({channel:'chrome',headless:true});
     const page = await browser.newPage();
@@ -35,7 +35,10 @@ async function main() {
       if (!routeName) {
         const body = html.replace('name="default-printer" content="' + a + '"',
           'name="default-printer" content="' + printers[0].host + '"');
-        return route.fulfill({contentType:'text/html; charset=utf-8',body});
+        const meta = JSON.stringify({hosts:printers.map(p=>p.host),profile:profile.key,destination:profile.host});
+        return route.fulfill({contentType:'text/html; charset=utf-8',
+          body:body.replace(/name="monitor-context" content="[^"]*"/,
+            'name="monitor-context" content="'+meta.replaceAll('"','&quot;')+'"')});
       }
       if (routeName === 'settings') {
         const saving = request.method() === 'POST';
@@ -48,7 +51,7 @@ async function main() {
         temperatures:{nozzle:24,bed:24},info:{model:'Adventurer 5M'},fileCatalogRevision:2
       }});
       if (routeName === 'telemetry') return route.fulfill({json:{
-        temperatures:[],language:'en',printers:printers.map(p => ({...p,current:host===p.host,
+        temperatures:[],language:'en',profile,printers:printers.map(p => ({...p,current:host===p.host,
           state:'READY',status:'Ready',printing:false,observedAt:Date.now()/1000}))
       }});
       if (routeName === 'files') {
@@ -109,6 +112,30 @@ async function main() {
     assert.equal(catalogs[0], a);
     assert.equal(catalogs.at(-1), b);
     assert.deepEqual(transfers, [['POST', b, 'review.gcode']]);
+    const current = host => page.waitForFunction(host=>document.querySelector('#devicePicker').value===host && statusAvailable,host);
+    await page.evaluate(()=>localStorage.setItem('ff-display-settings', JSON.stringify({monitorLayout:'camera'})));
+    profile={key:'two',host:a};
+    await page.goto(pageUrl.href);
+    await current(a);
+    await page.locator('#job #devicePicker').waitFor();
+    assert.equal(await page.locator('nav #devicePicker').count(),0);
+    await page.selectOption('#job #devicePicker',b);
+    await current(b);
+    await page.evaluate(()=>updateTools());
+    assert.equal(await page.inputValue('#devicePicker'),b);
+    await page.click('#jobFiles');
+    assert.match(await page.innerText('#catalogPrinter'),/Printer B/);
+    await page.keyboard.press('Escape');
+    profile={key:'three',host:a};
+    await current(a);
+    await page.click('#settingsButton');
+    await page.click('#settingsMonitorTab');
+    await page.uncheck('#followProfile');
+    await page.click('#settingsSave');
+    await page.waitForFunction(()=>display.followProfile===false);
+    profile={key:'four',host:b};
+    await page.goto(pageUrl.href);
+    await current(a);
     assert.deepEqual(errors, []);
     console.log('PASS: reordered fleet, catalog and upload dialog target the same printer.');
   } finally {

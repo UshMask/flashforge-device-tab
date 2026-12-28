@@ -903,6 +903,29 @@ class ServerTests(unittest.TestCase):
         code, data, _ = request(plugin.WEB_PORT, "/flashforge/test-printer", "POST", headers, json.dumps(payload))
         self.assertEqual(code, 200, data)
 
+    def test_permission_retry_is_delayed_and_bounded(self):
+        monitor = self.server.monitors["127.0.0.1"]
+        with self.server.printer_io("127.0.0.1"):
+            with patch.object(monitor.adapter, "status", side_effect=PermissionError) as probe:
+                monitor.sample(int(time.time()))
+                monitor.sample(int(time.time()))
+                self.assertEqual(probe.call_count, 1)
+                monitor.permission_retry_at = 0
+                monitor.sample(int(time.time()))
+                monitor.sample(int(time.time()))
+                self.assertEqual(probe.call_count, 2)
+                self.assertTrue(monitor.permission_denied)
+
+    def test_permission_granted_after_initial_denial_restores_telemetry(self):
+        monitor = self.server.monitors["127.0.0.1"]
+        with self.server.printer_io("127.0.0.1"):
+            with patch.object(monitor.adapter, "status", side_effect=PermissionError):
+                monitor.sample(int(time.time()))
+            monitor.permission_retry_at = 0
+            monitor.sample(int(time.time()))
+            self.assertFalse(monitor.permission_denied)
+            self.assertIsNotNone(monitor.latest)
+
     def test_successful_connection_check_resumes_polling_after_permission_denial(self):
         monitor = self.server.monitors["127.0.0.1"]
         with self.server.printer_io("127.0.0.1"):
@@ -2245,20 +2268,13 @@ class SwitchViewTests(unittest.TestCase):
         plugin.PORT, plugin.API_PORT, plugin.WEB_PORT = self.saved
         self.folder.cleanup()
 
-    def test_speed_dial_offers_placement_when_the_active_profile_has_another_address(self):
-        windows = []
-
-        def create_window(html, title, **_):
-            windows.append((html, title))
-            return SimpleNamespace(is_open=lambda: True)
-
-        orca.host.ui = SimpleNamespace(create_window=create_window)
+    def test_speed_dial_keeps_independent_send_address(self):
         self.service._server.language_for = lambda: "en"
         self.preset.values["print_host"] = "192.168.1.9"
-        self.assertEqual(self.service.execute(), ("ok", "Tab placement"))
-        self.assertIn("/setup/?wizard=1", windows[0][0])
-        self.assertEqual(windows[0][1], "Tab placement")
-        self.assertEqual(self.transaction.values, {})
+        self.assertEqual(self.service.execute()[0], "ok")
+        self.assertEqual(self.transaction.values, {"print_host_webui": plugin.monitor_url("192.168.1.9")})
+        self.assertEqual(self.preset.values["print_host"], "192.168.1.9")
+        self.assertEqual(self.service._server.settings_for()[0], "127.0.0.1")
 
     def test_restore_inside_device_and_return_from_speed_dial(self):
         custom = "http://127.0.0.1:6080/ui"
@@ -2329,13 +2345,14 @@ class SwitchViewTests(unittest.TestCase):
             self.service.restore_selected_view()
         commit.assert_not_called()
 
-    def test_restore_ignores_unconfigured_or_foreign_printers(self):
-        for changes in ({"host_type": "prusalink"},
-                        {"host_type": "flashforge", "print_host": "192.168.1.9"}):
-            self.preset.values.update(changes)
-            self.service.restore_selected_view()
-            self.assertEqual(self.preset.values["print_host_webui"], "")
+    def test_restore_ignores_foreign_profiles_and_preserves_unlisted_destination(self):
+        self.preset.values.update(host_type="prusalink")
+        self.service.restore_selected_view()
         self.assertEqual(self.transaction.values, {})
+        self.preset.values.update(host_type="flashforge", print_host="192.168.1.9")
+        self.service.restore_selected_view()
+        self.assertEqual(self.preset.values["print_host_webui"], plugin.monitor_url("192.168.1.9"))
+        self.assertEqual(self.service.profile_info()["host"], "192.168.1.9")
 
     def test_first_printer_setup_can_open_without_a_profile_address(self):
         self.service._server.printers = lambda: []
@@ -2505,11 +2522,11 @@ class SwitchViewTests(unittest.TestCase):
         self.service.on_load()
         try:
             self.assertTrue(observed.wait(3))
-            self.assertEqual(self.transaction.values, {})
+            self.assertEqual(self.transaction.values, {"print_host_webui": plugin.monitor_url("192.168.1.9")})
             # Physical Printer saves the corrected IP in place, no lifecycle event.
             self.preset.values["print_host"] = "127.0.0.1"
             deadline = time.monotonic() + 4
-            while not self.preset.values["print_host_webui"] and time.monotonic() < deadline:
+            while self.preset.values["print_host_webui"] != plugin.monitor_url("127.0.0.1") and time.monotonic() < deadline:
                 time.sleep(0.02)
             self.assertEqual(self.transaction.values, {"print_host_webui": plugin.monitor_url("127.0.0.1")})
         finally:

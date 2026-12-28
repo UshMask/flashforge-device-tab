@@ -4,7 +4,7 @@
 # name = "FlashForge Device Tab"
 # description = "Follow local FlashForge prints in OrcaSlicer's Device or FlashForge tab."
 # author = "Max"
-# version = "1.19.1"
+# version = "1.20.0"
 # ///
 import base64
 import errno
@@ -142,7 +142,7 @@ function t(message, fields = {}) {
 def render_page(page, language, **slots):
     data = json.dumps({"messages": TRANSLATIONS.get(language, {}), "states": STATES}, ensure_ascii=False)
     values = {"language": language, "translations": data.replace("<", r"\u003c"),
-              "translationScript": UI_TRANSLATION_SCRIPT, "defaultPrinter": "", **slots}
+              "translationScript": UI_TRANSLATION_SCRIPT, "defaultPrinter": "", "monitorContext": "{}", **slots}
     return re.sub(r"\{\{(t:)?([^{}]+)\}\}",
                   lambda match: escape(translate(language, match[2])) if match[1] else values[match[2]], page)
 
@@ -197,7 +197,7 @@ MONITOR_JOB_CONTENT = JOB_CARD_CONTENT.substitute(
               <span id="status" class="connection" role="status">{{t:Connecting…}}</span>
               <button class="jobs-link" id="diagnose" type="button" data-icon="find">{{t:Check connection}}</button>
             </div>
-            <div id="monitorIdentity" hidden></div>
+            <div id="monitorIdentity" hidden><button type="button" id="monitorAddress" title="{{t:Copy IP address}}"></button></div>
             <div class="monitor-job-tools">
               <button class="jobs-link" id="cameraOpen" type="button" data-icon="camera" aria-haspopup="dialog">{{t:Camera}}</button>
               <button class="jobs-link" id="quickLight" type="button" data-icon="light" aria-pressed="false" title="{{t:Chamber light}}" aria-label="{{t:Chamber light}}" hidden></button>
@@ -228,6 +228,7 @@ PAGE = r'''<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{printer}}</title>
+<meta name="monitor-context" content="{{monitorContext}}">
 <meta name="default-printer" content="{{defaultPrinter}}">
 <style>
 :root {
@@ -279,9 +280,8 @@ h2 { font-size: 14px; font-weight: 600; }
 .connection.disconnected::before { flex: 0 0 7px; }
 .dashboard { display: grid; grid-template-columns: minmax(0, 3fr) minmax(380px, 2fr); gap: 16px; align-items: start; }
 .monitor-main, .printer-sidebar { display: grid; gap: 16px; min-width: 0; align-content: start; }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-.panel > .panel-title:first-child { border-radius: 7px 7px 0 0; }
-.panel-title { padding: 9px 13px; background: var(--header); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.panel-title { background: var(--header); }
 .caption { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
 progress { display: block; appearance: none; width: 100%; height: 8px; border: 0; border-radius: 5px; background: var(--track); overflow: hidden; }
 progress::-webkit-progress-bar { background: var(--track); border-radius: 5px; }
@@ -343,37 +343,36 @@ input::placeholder { color: var(--muted); }
 button { cursor: pointer; }
 [data-icon]::before {content:"";display:inline-block;width:1.1em;height:1.1em;margin-inline-end:.4em;vertical-align:-.19em;
   background:currentColor;mask:var(--action-icon) center/contain no-repeat}
-[data-icon="monitor"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M3%204h18v13H3z%20M8%2021h8%20M12%2017v4%20M6%2011h3l2-3%202%206%202-3h3%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="fleet"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M3%204h7v7H3z%20M14%204h7v7h-7z%20M3%2015h7v6H3z%20M14%2015h7v6h-7z%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="history"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M3%2010a9%209%200%201%201%201%208%20M3%204v6h6%20M12%207v5l4%202%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="bell"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M6%209a6%206%200%200%201%2012%200c0%207%203%207%203%209H3c0-2%203-2%203-9%20M10%2021h4%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="settings"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M4%206h16%20M4%2012h16%20M4%2018h16%20M8%204v4%20M16%2010v4%20M10%2016v4%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="find"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M10%203a7%207%200%201%200%200%2014%207%207%200%200%200%200-14z%20M15%2015l6%206%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="plus"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%205v14%20M5%2012h14%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="remove"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M4%206h16%20M9%206V3h6v3%20M6%206l1%2015h10l1-15%20M10%2010v7%20M14%2010v7%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="edit"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M4%2016.5V20h3.5L19%208.5%2015.5%205z%20M13.5%207l3.5%203.5%20M15.5%205%2017%203.5a1.5%201.5%200%200%201%202.1%200l1.4%201.4a1.5%201.5%200%200%201%200%202.1L19%208.5%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="check"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m5%2012%204%204L19%206%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="refresh"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M20%2010a8%208%200%200%200-14-4L3%209%20M3%204v5h5%20M4%2014a8%208%200%200%200%2014%204l3-3%20M16%2015h5v5%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="print"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M6%208V3h12v5%20M6%2017H3V9h18v8h-3%20M6%2014h12v7H6z%20M17%2011h1%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="play"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m9%205%2011%207-11%207z%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="pause"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M9%205v14%20M15%205v14%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="stop"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M7%207h10v10H7z%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="camera"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M3%207h4l2-3h6l2%203h4v13H3z%20M15.5%2013a3.5%203.5%200%201%201-7%200%203.5%203.5%200%201%201%207%200%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="light"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M9%2018h6%20M10%2021h4%20M8%2014a6%206%200%201%201%208%200l-1%201v1H9v-1z%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="unplug"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m8%205%2011%2011%20M9%209l-3%203a4%204%200%200%200%206%206l3-3%20M8%2017l-4%204%20M14%208l4-4%20M17%2011l4-4%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="link"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M10%207l2-2a5%205%200%200%201%207%207l-2%202%20M14%2017l-2%202a5%205%200%200%201-7-7l2-2%20M9%2015l6-6%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="arrow"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%2012h14%20M13%206l6%206-6%206%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="copy"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M8%208h12v13H8z%20M16%205V3H4v13h2%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="close"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m6%206%2012%2012%20M18%206%206%2018%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="warning"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%204%203%2020h18z%20M12%2010v4%20M12%2017h.01%22%2F%3E%3C%2Fsvg%3E")}
-[data-icon="browser"]{--action-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%205H4v15h15v-8%20M14%204h6v6%20M11%2013l9-9%22%2F%3E%3C%2Fsvg%3E")}
+[data-icon="monitor"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4h18v13H3z M8 21h8 M12 17v4 M6 11h3l2-3 2 6 2-3h3'/%3E%3C/svg%3E")}
+[data-icon="fleet"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4h7v7H3z M14 4h7v7h-7z M3 15h7v6H3z M14 15h7v6h-7z'/%3E%3C/svg%3E")}
+[data-icon="history"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 10a9 9 0 1 1 1 8 M3 4v6h6 M12 7v5l4 2'/%3E%3C/svg%3E")}
+[data-icon="bell"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9a6 6 0 0 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9 M10 21h4'/%3E%3C/svg%3E")}
+[data-icon="find"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14z M15 15l6 6'/%3E%3C/svg%3E")}
+[data-icon="plus"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14 M5 12h14'/%3E%3C/svg%3E")}
+[data-icon="remove"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7'/%3E%3C/svg%3E")}
+[data-icon="edit"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 16.5V20h3.5L19 8.5 15.5 5z M13.5 7l3.5 3.5 M15.5 5 17 3.5a1.5 1.5 0 0 1 2.1 0l1.4 1.4a1.5 1.5 0 0 1 0 2.1L19 8.5'/%3E%3C/svg%3E")}
+[data-icon="check"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 4 4L19 6'/%3E%3C/svg%3E")}
+[data-icon="refresh"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 10a8 8 0 0 0-14-4L3 9 M3 4v5h5 M4 14a8 8 0 0 0 14 4l3-3 M16 15h5v5'/%3E%3C/svg%3E")}
+[data-icon="print"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8V3h12v5 M6 17H3V9h18v8h-3 M6 14h12v7H6z M17 11h1'/%3E%3C/svg%3E")}
+[data-icon="play"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 5 11 7-11 7z'/%3E%3C/svg%3E")}
+[data-icon="pause"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 5v14 M15 5v14'/%3E%3C/svg%3E")}
+[data-icon="stop"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10H7z'/%3E%3C/svg%3E")}
+[data-icon="camera"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 7h4l2-3h6l2 3h4v13H3z M15.5 13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0'/%3E%3C/svg%3E")}
+[data-icon="light"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18h6 M10 21h4 M8 14a6 6 0 1 1 8 0l-1 1v1H9v-1z'/%3E%3C/svg%3E")}
+[data-icon="unplug"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m8 5 11 11 M9 9l-3 3a4 4 0 0 0 6 6l3-3 M8 17l-4 4 M14 8l4-4 M17 11l4-4'/%3E%3C/svg%3E")}
+[data-icon="link"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 7l2-2a5 5 0 0 1 7 7l-2 2 M14 17l-2 2a5 5 0 0 1-7-7l2-2 M9 15l6-6'/%3E%3C/svg%3E")}
+[data-icon="arrow"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14 M13 6l6 6-6 6'/%3E%3C/svg%3E")}
+[data-icon="copy"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 8h12v13H8z M16 5V3H4v13h2'/%3E%3C/svg%3E")}
+[data-icon="close"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 6 12 12 M18 6 6 18'/%3E%3C/svg%3E")}
+[data-icon="warning"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4 3 20h18z M12 10v4 M12 17h.01'/%3E%3C/svg%3E")}
+[data-icon="browser"]{--action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5H4v15h15v-8 M14 4h6v6 M11 13l9-9'/%3E%3C/svg%3E")}
 button:hover:enabled, button:focus-visible, input:focus-visible { border-color: var(--blue); }
 button:disabled { opacity: .55; cursor: default; }
 .files { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--file-card-min)), 1fr)); gap: 8px; padding: 0 12px 12px; }
 :root[data-card-size="small"] { --file-card-min: 104px; }
 :root[data-card-size="large"] { --file-card-min: 168px; }
 .file-card { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 4px; }
-.preview { position: relative; display: grid; place-items: center; aspect-ratio: 1.65; background: var(--header); font-size: 11px; }
+.preview { position: relative; display: grid; place-items: center; aspect-ratio: 1.65; font-size: 11px; }
 .preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: inherit; }
 .file-name { display: block; padding: 7px 8px; font-size: 12px; }
 .file-name-label {
@@ -402,8 +401,6 @@ dialog.settings h2 { margin-bottom: 6px; }
 dialog.settings label { margin-top: 8px; font-size: 12px; color: var(--muted); }
 dialog.settings input, dialog.settings textarea { width: 100%; }
 dialog.settings textarea { font: 13px "Segoe UI", sans-serif; resize: vertical; min-height: 96px; }
-.fleet-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
-.fleet-toggle input { margin: 0; }
 button.danger { border-color: #a4443f; color: var(--danger); }
 button.danger.armed { background: #a4443f; color: #fff; }
 .setup ol { margin: 6px 0 10px; padding-left: 20px; line-height: 1.55; }
@@ -425,10 +422,8 @@ main {padding-top:6px}
 #devicePicker {min-width:0;max-width:min(290px,100%);padding:4px 6px;border:1px solid var(--line);
   border-radius:5px;background:var(--panel);color:var(--text);font:inherit;font-size:12px}
 #nativePage {justify-self:start;color:var(--blue)}
-.panel{border-radius:12px}
-.panel-title{padding:13px 16px}
 .readings .panel-title {gap:4px 12px}
-.readings .readouts {grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:12px;padding:4px 16px 12px}
+.readings .readouts {grid-template-columns:repeat(auto-fit,minmax(96px,1fr));padding:4px 16px 12px}
 .readings .readout {padding:0;border:0}
 .connection-footer {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
   padding:8px 16px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
@@ -468,7 +463,6 @@ main {padding-top:6px}
 .jog-pad {position:relative;isolation:isolate;width:min(100%,196px);aspect-ratio:1;border-radius:50%}
 #manualPanel .jog-pad button[data-jog] {position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;border-radius:50%;background:#30453a;color:#f1f5ed;transform:rotate(var(--angle));clip-path:polygon(1px 0,calc(100% - 1px) 0,50% calc(50% - 1px));mask-image:radial-gradient(circle,transparent 24px,#000 25px)}
 .jog-pad::after {content:"";position:absolute;inset:50% auto auto 50%;width:50px;height:50px;transform:translate(-50%,-50%);clip-path:circle(50%);z-index:1}
-.jog-nozzle {position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:29px;height:29px;color:var(--muted);pointer-events:none}
 .jog-pad [data-jog="y+"] {--angle:0deg}
 .jog-pad [data-jog="x+"] {--angle:90deg}
 .jog-pad [data-jog="y-"] {--angle:180deg}
@@ -490,7 +484,6 @@ main {padding-top:6px}
 .z-row .motion-buttons {grid-template-columns:1fr;grid-template-rows:1fr 46px 1fr;gap:5px}
 #manualPanel .z-row button,.manual-services button {display:flex;align-items:center;justify-content:center;gap:6px;min-height:32px}
 #manualPanel .z-row button {min-height:36px;padding-inline:4px}
-.z-plate {place-self:center;width:min(100%,68px);height:42px;color:var(--muted)}
 .z-row .mc-up {width:13px;height:15px}
 .z-row [data-z-step^="-"] .mc-up {transform:rotate(180deg)}
 .timer-row select,.timer-row button {min-height:32px}
@@ -544,10 +537,6 @@ main {padding-top:6px}
   .axis-toolbar .step-switch {font-size:11px}
   .axis-toolbar .step-switch span {padding-inline:3px}
 }
-.mc-level {--image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAE8AAAA/CAQAAAALH13MAAAFD0lEQVR42u2ZP2hkRRzHP795b/9EjdEQE5RDU8gJFlqIXKNcpY2CjVgI1nZ2WltaWMohihzHFep1J7HQgIocKEQQvUo4FBs9m+QM4bJJ9s3P4v3e7Mzu22Qvvk0W8Q3LsvNmZ77z/f2d38D/z3/2kQbneoAV9skQfmN39jb5Lsouyh4vAVkTE7sG4eVAC+ghTc3cNLxeU7w1A09qZpFZgScJGAEKMP5kVoQrBiWzjxuCfeq6R8LZzMDTRMguYXMm2NMIojPArjmZ5A3MoYdqpJ6+7ulUgmSjpqFjuJLTh1cAShHA6IhPnAHh+oQ9Db9kFoRbgvGHmsmpsqdB1D5yOXLyjqXeZfjEF5YfQQNAPUn2dIQXDd8+YlRDzwkJV8KikrA5SEJ9EvC8sXgMQd85vAwF3uISiyjtscmBhq3Ai2zwPNBu2m3Xb+dNFOUaZ4C2pfBwAWUbZZeXQx/AebZRNjlvo6f2lGn6O6i1n1gFOgblfZSdEXjPsmujt3gugd24cB1wP0+F309wlVX2bElJjCYnA86xRtf67+ONxn3tkFG0gce5HvhTfuQhe/uBCfc2rwB3A09yMxp5jUWgc3wnPYl4u8BZfo6W/Z6HgQ4XUW4HePA0f0aj1ukAHZxl01Piz9EFzvBdtPQvnAU+MXh7vAY8kzC3BkAXN314jruAB/k2AXiOCyj7KPu8wCqb0dsrYMxlBk+mBy8zgCt8FUH4Iwh8i/f4IXpzGcznucDe1OBl1uaAZdYjGPXt0+gUJwHc1OG1mAOW+PJQcFcSVyJRmyq8Fi0cc8ACa2PBXapNqWS6uudwZKbkXWCJL2rBfXhkXWEqAFMd6gDLfD0C7qMJMsZGmDxMY8TC/DLfTCDW+m0e05JlpI0b1wEW+TyAuzjh7LGayJ0KL22H7VDoAvNcjvxcNpEHHbQJAQ72NPjjUbtzZsXzfMw6C0D3yMUG8Fq0xsGTEWB1YizPCr72zFAuU860zz102aRNYcdKjYpE49YRO5MoSlEzfnafiqdHWWIvUtJUXQesiblmsb7MOPAUFo09HuhbScOFI6WiQa/Lf+WRRpdzePoUCB1+53oM8+qRsfNk20aczGcszJhUixJbKcBW6JolpVPIrcwgQJ8MuMk2rXCkFtM8pTCtSt1q5RAUb2U0HalO+WDBmlSjS7fSRkxnHV0W7X2rHJNHdbgCuMGrbLBgUOOShNoiqXOo1KMCX44qj99ZFG0qwP2wBQkQnX3vsMo6jwSlEyQfqqU7doEee/+qGBSXhCSyfx2pyBRhnhYHbIV1beP5UAHMI0CHfogH/THLu8CvUBhno2MkiQZFjWMfOBtoJ1UEQXMcRcTBAQfJ3v1YcII3IRRj/bwPBTQXYkjd1YMLoF3EraB5CCnx5Ykjx9vONBRy0kuWOPRVxhObhJj7liBgDYGOBE7JXpseraSCoJVwvYGBHTaBWw3US3UiVzUYsQvcohfJTtAKnlql9DHe5le69CMxFMHSsqH7Mg2ORE3UYoEqGyqJE42s6jASeQTBsccyK6lq5QagMF8zz+szEzX8wHL3AW8KHNeZZNoFw5Hyb7ler2KvVNRWsBp3yqGsfO4tVS435fyMv/kraESVihdRKpQm+nEc0ST7zS0OVBY9sOkqFXPBP3hLxfrWPB6PMM+NWcgBjlSdSe41XI3LaEqUcvh9h0ywv2wojvraa5T0/laPWFGi23M/NjZNYJfjLlea5W7MrP8Agc1mo7gc9oEAAAAASUVORK5CYII=)}
-.mc-shaper {--image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAE0AAAA2CAQAAAAo5dw5AAAFp0lEQVR42u3ZX4xUdxUH8M+9l53dZYNVUlts2rU0BOvGAlqgIKVgIJI0wfpUExOiqVGjNRqjPojRFyXxwRetmuJbqYk2vGh4EF9KXGslsBKogGlIIaWmgE23QCqysDM/H+bs3dmdGXYWhgUTf/dh9zf33jPf3/n7PWcyN76y+Jt0deVdk9RlYMzrksZuwsq7pqubCNLtpr/ihiX0uEPF2O2mqWV2es1557zkC/puB8PWPXS7NOUasQy57NbAy2Qq4JlpwJLkDSvDSeYcXiZT6MM3WgBLkv0WdcWDrwNabj4+4nQJ5k2/9Fvj5X7HrTNmBc+VQIbdCz7lXcm45KyVXa0yHWosN4BHnAtgrxjEAn34kiSpSX58K4xZGMBPS51tRZ9MD9gjGZMc9cDcm7MPdzoawP7gvQSsDNtKyJ+fe2gLsE0tAHw5dDkB7R5HJJclz89teU9yY9gik3Day5inVpb5N+0Pias9eON1YTaRNM8V91mFy9jnVYxPKe9/CQMv9fDcQoOPW4I+7HOliUAedAJXsRq10tjXVRtmA+0K1suROefQNL0k/MOxkLnOYGgwu17SlM/iyWTAI7H7sxMtGdvBKFMfNRRBMqmz7GZBy7DO0ti96HKTOSsY8e+Q+zCqihJWmm330Dm0Kh7zHvCWv7Yh4yOOx26FPlfD/HMQBqsD4iGnWmS9qsKowyXNfKCUn6Sb52sZHvKhSBfDLjTdzaQwaX0tNRSarAW4qQfpqtY2GkRvOPt0nWUh7bAz8elKjDXBqvPgLvahCevj/yOOtemlqjjqqA+4qsfHvM87CtW2dkjIbbbBImOO2eP09XjlIq9G7fx5S7pUKPToww5JVXLGqrL8N+u4zoQ/7dQUlvycu2cXOD34TMlkt7UAVodW58BbXYonn2r7NXXA329B4c/Y2PJA1/DIX8Wrb1s+TQN5eWX6sdjfg/E+cw0Ww1eaYFUlyVudg+tBjwPx+u/Mn1J+pl51gS9IrkiGLWzbmK9o6C+SU15v2B33wc501o/HvB2vfbshsrMWpbvAd+LZCza0lfqTEshpW8AXG5qfFzrLaP34YbxSsx6VKZpq1vEmo/H8N9vE5oNOlr71KFHQthqLT7/V6VQkMxyesM9d6GvwrqyFXy70cpj0N22kfrXUz3dRkStU8KTkXzZ31sv2Yk1pzu0oVBQltNbr2TjKCR9ukdhzu+P+YfcGMaj7acUy96FQdFYNtpbufACVMruntno+GICWNPHdDKtsjPt7/VOmKkNVj6pXvKGQ1PIZJmT1fmBT7PY7jtTQD7QjOgecjDK1lvjqyeNsdKereMcfUQl5VCW5Qq0TAtWLR50Pc/4AWWnOdkW67p17wtsOuz/kTNybb6/kkmSvomF8MxlWmazRCyqebpFNEp5wR0kg6TU+g0FrcsmhiNbl1jQU9RxrbQiwL6pG5W1MvNMIwf2GJbumUb8KFjkeXfnvLUBvnK1VCEycuh+Pl+VqV+g/j4T8s9DnWeuuHYkZNpS5+OkG/lWfpE2mxs9SGrK1MSfKVi8G/CneO2sNBqL7X2c0jrq7E5K4xsUSwOYI5MJ8bHIxhiwjHU7OcnkwkO3lgGYnBHnfFR3+RPc/4/pFCe28teWnD5U5e0KfnQArYjw45LXQT/K1uF8vYZclI+7pLLHmjpQgxuyw3GJfj0Q7LnmpTaFuxcMmmduPGpx7t6c837D/Xmc6yzHkQssR6Lik6hMzQJpKjwqFfrzfwbaD1YWzIT6fbKj8U6/PdfRjRtYAbwLc5qYD1yQXbYn474hf1BlDs+bGPNnx7yyTabMOrwePN4RY/XrXE8g7HUbXhTFop/+UQi55tlNS16bDyrCkYfab/NqSMgVfs+nLYlo20fzD3YYsVnXSMaNdGhwOWuEuo/7m9SmaTmZ04luzrvndxe38Y6G2Jef/639w/Rf9bF4XxxmWAQAAAABJRU5ErkJggg==)}
-.mc-clear {--image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEwAAAA/CAQAAADgKObPAAAHhklEQVR42u2ab2gcxxnGf97xusNUy5JDxNQIjEAcCEMwGILBuB8MxsUQTIyhdTGlpWBqQorBOJiCIQSCwU4b+Vs+KA1qwHEx/ZNQg1oTWlwHNW2CG0gErYITcHGd2jJS3dNJt7c7/bDvjWbv9nSKq5MS6OwH3e3t7Dz7vO/z/pkV/H98GYbqfcmmNVnI8A0OUOU+b/IG6Rfl2XdxA+uOm1Q3HlYIbGMGS40GlgY1LO8yKL9t6LiIpUkTSxOLpYHlPAAahVqNP/XDjE9yVyBNUOWimHOOPUBESLgRwACuYKljuUoMwK8F2hUiwGwUtOMCY5YdwCCwi7qc+w5g0BsBbBvTwtdpTwwvCbAPGXacbYDb17BcJxaPi4AhPhVo54AQs94C2MsslgYN9nvhIwKOOgnsAwxKPG2d4P1OzDjuFKpQGDSK1wXaVSeBdQscz1CnieUeo174CAmJgR3cEWjHgXD9GBvmb8LXmY5cEKKBk04Co2JOtR6sjUtQvUnUJVFFTAr0l+VcXz1NYYDDknwsx1bICfv5t0hgv5ee+gBMARqocFMy4uUei7ws4eQtIgetT7WEAc4LWzV297g+f4Q6lhOiWfrDlwF2UxNgL65i1mEaUqNt718hlOe8VpKeWeVSE8LZi/1TogaOuTr1+0CIRhECmhd4myu8zTlMYVaVW1gsd3myf7VXhQ8F1iQGiNDidxEfSAC5zVCbJ/3QSaVv43mBVWcvYDBoNAYwTIkCiyZWQMzvsdSpcaQ/sKrcFmA/ks5Io9FEhES8J7x8yohE+mVoR2jQxDLFYD+A/VSWniJ2+a8ILDfliBhZoxx3l7HMSSG0xuMgcyL9A55ONZqYkJj3hM07VIFYDB1KrtjDLJYas16J1GMEq3T90wzwABjjt+5sQkog5koLMlFABigCMhTv8CqQUuFUaXZ95HGWOndpMs22thCiidHEvOsYGwUqGCcOTQRU+QDLLJZTa8dYlaMkJCSMcafAYwpkpGRkci51vykgICAAIv7OK4Ah5TgjawXsOYZ5wNe4xmtdr0lXOJMQABNcQ3OfKs+uDbCDHGKJLfyLn5CULq9K4OQsZsLlEoYFLjDPVhb49mok0AtYyGke4yGPc4k/lP5evEPm/U0FYsoiS8A1xoEFBjmFLhHY56o8TlJjlhrTHZ6hvHARuf2eGUaBGC2RrthVDjGD5R5NTjw6YwoY5iSGEMMYHxeMptzMrM2MqTc/IyuY/x9cAAwZ32X7/xImXnct7WCBbNUR+W9IXsiZjSXylxnnLSz3XC/QaU7Ve+friJinyWFv2rKJtBf5r0tKmpaU1L1ly7NAnRqHSvzLfepmygTDWSABXuUaYFxU8k3nf1+SbNAycVZ653d4BcgwnGFQeoGAoACuawmuvCLnLjtdWvZdOpSip0JIhanCVkq8Yu+9lZviIuekTmnnV3VjLKXKD+TzGB9hCo6dSR7MZ6coUj4D/knKLZYKgigbn/Fj6SBOsE/cRrWxr1YqciyWKYZQxJL3QvdsLb4MERERVXazk11UidBut6J7mX7V1cIxyvlkz5h2wNX2R4DIK2PaXd+gMUTyew7TdMSvzu5hn+u2TroiPeyUQLsiW7XCZdFc5GqFUG6hHbT8bN6lGznbHZaS6+CcrHGbJ4BKm5+psjBx1rW0e1HEwkKn84cOKBxknElu8L2ebz5CNBVgmGlZZ0K49gWjOkneKXsOlufRGOGrDFZ+GEDzCyy3qDMpobgbX/njRAx6O7iWb7qg7NqYoC16wQtSY77PBCmh1FspaemrmFyhA3yVeeaZ5zGi0iKIQjJLSdD8nDfl3LMMMU/ozUt9YBEpx3hKvl3gE4yDVS7izD1QgwEMYc9Qkc9SJAwwz5jceQ9H3f1FAso9xVdYIGSCrQC8wUskbCGhSYrFsslVpK3DYuW3JSo8TkKNSX5ZylHreiWfICFkhgH2ALCd69xmCxlg5QrRSuTtA84x2vbKRbnY5WvR38PXxKWNhvKO3MNa/UAMbHM7QhelKSyECoUGIqeTZ7o4ru6A1qu460z8fuCJgEPSFk6zU+TnJfGUEHhCNnr/xM9WqN+WD78q6+7ogQsDytVouTwSFoHfMA6kjDDqp6XNXqUwIJ/f5yEQkjg+AhQhgfSJgafi3JHTkiIgBxR498i8fiAkEUs95C+cIGNRpJP3Xg4YwIJrPwa5T1JoLfKnW+1IZU6vkd/1afn2H2FMkS4DS4C/8jEjLDDMVX7FA1KUGEvJ8xcruJZJMmFhuWfy54QtDmROgwRISOT8fg6yiOYTbpU3gho4I5rMX8U03O70ykeTBvXC0VzFzHxOQ/7mqlTLzt/+sv4SR4EHrkoKHGdlBsvDb+KYC7wwHIr8O2clQCaeGZKgMfyRb3EHI2yWrKc5z9yqeFrL4xJDhXdOCrWp4AH52MHXiUnJnGepNlUts9XavfCbOuWYCzpqhQYJmfQGi6LOj/iz20nLlk2pvhj/J9FuvM09A+Tyvo7PzaMtHBRSedrme8rfC9m8wlK54IvhMfic4JRbMnAOETiTpd13jDb1fELldUc8EmPKS3+q0G2l3Wf8F2b0M2+JmP7CAAAAAElFTkSuQmCC)}
-.mc-up {--image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAA4CAQAAAAh1KJAAAADoklEQVR42q2YPYhVRxTHfzP3vnv3+bK7KGElIDEpFAMWCmIlivgRUFktJGmCiF1A7AwpgoUiKHYqYqFFClFRcDVNMBAtBUEkRWRTJYF8YKEuaNb33L0nxZudOzPvfj13Z9nizpz5zzlz/mfOOU9RN5T3JTQYulZCDLRqCglRAxmFIqaFJmMJR2JV0EulaZsuE3zLMqaR4I4XoWWL6whv+WJpDO+bexlBEHrsWirIcwZSEF6xebGgCjjuQArCn6wrYEfj0QIOB5CC8JiVjouV+Ws0RoC9/FcAKkzRtkRTaHQVaH5mG9jCv4WQgnAFDaSArgZV9tQO8BnTpZCCcBaA1OzR5aD95VFgNY8rIQXhGyAiqbtTjaYDLOdBLaQgHAESkmo3KdpAylQjSKHHASCtfhESIuCqt/E3rvDSfn3PSW/1DTvMzZYa34JgU8ZWtjHjeB0ueBIv2ei8Y4VkP1bgjEnm7Pd9ElJ+9mSm+djsHhgpcCiAPAXAQd7amXtMAB/xyJN7yPIi2BHgc2ezIFw0wTjJrAM6TgR8yjNP9gZJeAktYBN/eWLX0MAKYL8TrHcZAz4ENvCHJ3/JyxFEwHqeeiI/mOjuBKBTdIAOo8BOx4GCcIYkf2hS4Gtv+SfGjP7LgH28sSt3DJP75PvSu7DnrM11jYAxzhsKCY+YcPIT7HFAb5Oa4/oaHWberMzwFdrNen2/nUAQfmFtwIndvLagt2jZjNAn/FEyhL/Za5GUuxm+4ynbB7i7g1cW9Cba2dbX6jS/Mgm0GEHlIauMoS0+KQiI7bxwqKMGcu04awwtzcsa2xCdJaXL7wFoFlRQYeHTI2GGGTQxvYXJ2AprekREvCuomKqetp4piObyI2MDqRAgY37gkZkvgFfOwZq58NhcU9W0pnNAFyrBoCLUDSpPPwMpT6/BRCL19akGL1cqIjPjwmV+kRlXGJeDRoHW+TFibZTcEl1ZA2CorgrMV8GMqtY09zF+NDs6uizwNZVqTfPzVYFjtcOBwFlx474k9HY2fHfSrNHJ3SXDtTzFbZAUMKXW/PKGQex/QSyVayoBA/3LEKurlF2MrujyFjYNysyHt9jMUVLCAF8/GUZTqjctpuGVUr7K+4K6tFGNcoCVqTM/q46dwnAQXUvz4X8hqBXJAqOVl/dLlGgC2qULCLNNr6JJ7KeM2SZjlKjeXXEN4BzwDz+yioyMD3hCtyBxD1Em5GMlbRQRMc95UfY2Lb5hrxz/A+2CzoR0K+ciAAAAAElFTkSuQmCC)}
 #slots{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;padding:8px 13px 15px}
 .slot{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 2px;text-align:center;font-size:12px;overflow-wrap:anywhere}
 .slot.active{border-color:var(--blue)}
@@ -702,7 +691,7 @@ details.panel:not([open]) > summary.panel-title {border-radius:11px}
 .chart-controls {display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px}
 .chart-controls label {display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
 .chart-controls select {font:inherit}
-.catalog .file-controls {flex-wrap:wrap;gap:8px}
+.catalog .file-controls {flex-wrap:wrap;gap:8px;padding:0 16px 10px}
 .catalog #refresh {margin-left:auto}
 .catalog #printSelected:enabled {background:var(--blue);color:var(--panel);font-weight:600}
 .catalog .file-card {display:block;width:100%;padding:0;text-align:left}
@@ -717,7 +706,6 @@ details.panel:not([open]) > summary.panel-title {border-radius:11px}
   .chart-trend-wide {display:none}
   .chart-trend-compact {display:inline}
 }
-.catalog .file-controls {padding:0 16px 10px}
 .catalog .files {padding-inline:16px}
 .readings .readouts {gap:10px 16px}
 
@@ -884,7 +872,7 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
   --ui-font:14px;--ui-detail-font:12px;--ui-heading-font:15px;
   --action:var(--blue);--on-action:var(--panel)
 }
-:root[data-monitor-layout="camera"][data-theme="dark"]:has(#monitor:not([hidden])) {
+:root[data-monitor-layout="camera"][data-theme="dark"] {
   --bg:#1e2022;--panel:#292c2f;--line:#414548;--track:#454b4d;
   --text:#f3f5f6;--muted:#b3babe;--blue:#66dec7;--ok:#66dec7;
   --bed-series:#ffb268;--danger:#ff918c;--action:#66dec7;--on-action:#102a25
@@ -937,105 +925,102 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
   grid-column:1;min-block-size:0;min-width:0;position:relative;display:grid;grid-template-columns:minmax(0,1fr);
   align-content:start;gap:var(--gap)
 }
-:is(#jobPanel,#printerTools).workspace-column #camera {
+.workspace-column:not(#jobStrip) #camera {
   grid-area:auto;width:100%;position:relative;aspect-ratio:auto;overflow:hidden;
   padding:7px;background:var(--panel);border:1px solid var(--line);border-radius:var(--curve)
 }
-:is(#jobPanel,#printerTools).workspace-column #camera .jobs-media-frame {position:relative;border-radius:6px;background:#0b0f13}
-:is(#jobPanel,#printerTools).workspace-column #camera .jobs-media-frame:has(#cameraBanner:not([hidden])) {min-height:220px}
+.workspace-column:not(#jobStrip) #camera .jobs-media-frame {position:relative;border-radius:6px;background:#0b0f13}
+.workspace-column:not(#jobStrip) #camera .jobs-media-frame:has(#cameraBanner:not([hidden])) {min-height:220px}
 .jobs-camera:has(#cameraBanner:not([hidden])) .jobs-camera-tools {display:none}
 .jobs-camera:has(#cameraBanner:not([hidden])) {min-height:120px}
-:is(#jobPanel,#printerTools).workspace-column #cameraImage {
+.workspace-column:not(#jobStrip) #cameraImage {
   position:relative;display:block;width:100%;height:auto;max-height:61vh;min-height:min(30vw,38vh);object-fit:contain
 }
-:is(#jobPanel,#printerTools).workspace-column #camera .jobs-camera-tools {top:12px;right:12px;gap:8px}
-:is(#jobPanel,#printerTools).workspace-column #camera .jobs-camera-tools button {width:36px;height:36px;background:#111921d9;color:#fff;border:1px solid #ffffff47}
-:is(#jobPanel,#printerTools).workspace-column #camera .jobs-camera-tools svg {width:20px;height:20px}
-:is(#jobPanel,#printerTools).workspace-column #camera .jobs-camera-tools button:hover {border-color:#fff}
-:is(#jobPanel,#printerTools).workspace-column #camera figcaption {left:16px;bottom:16px;font-size:13px;max-width:94%}
-:is(#jobPanel,#printerTools).workspace-column #camera figcaption:has(#snapshotError:empty) {display:none}
-:is(#jobPanel,#printerTools).workspace-column #cameraOpen {text-align:left;font-size:1em;padding:10px 12px;border-radius:var(--curve);font-weight:600}
-:is(#jobPanel,#printerTools).workspace-column:has(#camera:not([hidden])) #cameraOpen {
+.workspace-column:not(#jobStrip) #camera .jobs-camera-tools {top:12px;right:12px;gap:8px}
+.workspace-column:not(#jobStrip) #camera .jobs-camera-tools button {width:36px;height:36px;background:#111921d9;color:#fff;border:1px solid #ffffff47}
+.workspace-column:not(#jobStrip) #camera .jobs-camera-tools svg {width:20px;height:20px}
+.workspace-column:not(#jobStrip) #camera .jobs-camera-tools button:hover {border-color:#fff}
+.workspace-column:not(#jobStrip) #camera figcaption {left:16px;bottom:16px;font-size:13px;max-width:94%}
+.workspace-column:not(#jobStrip) #camera figcaption:has(#snapshotError:empty) {display:none}
+.workspace-column:not(#jobStrip) #cameraOpen {text-align:left;font-size:1em;padding:10px 12px;border-radius:var(--curve);font-weight:600}
+.workspace-column:not(#jobStrip):has(#camera:not([hidden])) #cameraOpen {
   position:absolute;z-index:2;top:20px;left:20px;background:#111921db;color:white;
   border:1px solid #ffffff38;padding:7px 12px;font-size:.95em;border-radius:6px
 }
-:is(#jobPanel,#printerTools).workspace-column:has(#camera:not([hidden])) #cameraOpen::before {color:#81efda;background:currentColor}
-:is(#jobPanel,#printerTools).workspace-column #cameraOpen:hover {border-color:var(--blue)}
+.workspace-column:not(#jobStrip):has(#camera:not([hidden])) #cameraOpen::before {color:#81efda;background:currentColor}
+.workspace-column:not(#jobStrip) #cameraOpen:hover {border-color:var(--blue)}
 :root[data-monitor-layout="camera"] #printerTools {
   display:flex;flex-direction:column;gap:var(--gap);min-width:0;padding:0
 }
-:is(#printerTools,#jobPanel.workspace-column) #job {
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job {
   display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.65em .5em;
   align-items:center;position:relative;min-width:0;padding:var(--inset);
-  border:1px solid var(--line);border-radius:var(--curve);background:var(--panel);--preview:54px
+  border:1px solid var(--line);border-radius:var(--curve);background:var(--panel)
 }
-:is(#printerTools,#jobPanel.workspace-column) #job :is(.jobs-media,.jobs-body,.jobs-file-row,#jobMetrics,#time,#jobMeta) {display:contents;font-size:inherit;color:inherit}
-:is(#printerTools,#jobPanel.workspace-column) #job .jobs-model {display:none;margin:0}
-:is(#printerTools,#jobPanel.workspace-column) #job .jobs-model:has(#jobImage:not([hidden])) {
-  display:block;position:absolute;top:var(--inset);right:var(--inset);width:var(--preview);height:var(--preview);border-radius:6px
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job :is(.jobs-media,.jobs-body,.jobs-file-row,#jobMetrics,#time,#jobMeta) {display:contents;font-size:inherit;color:inherit}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-model {display:none;margin:0}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-model:has(#jobImage:not([hidden])) {
+  display:block;position:relative;grid-area:2/1/7/2;align-self:stretch;min-height:110px;
+  overflow:hidden;border-radius:7px;background:var(--bg)
 }
-:is(#printerTools,#jobPanel.workspace-column) #job .jobs-model img {object-fit:contain}
-:is(#printerTools,#jobPanel.workspace-column) #job .jobs-file {grid-area:2/1/3/-1;font-size:1.32em;line-height:1.3;font-weight:650;
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-model img {object-fit:contain}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-file {grid-area:2/1/3/-1;font-size:1.32em;line-height:1.3;font-weight:650;
   min-width:0;overflow-wrap:anywhere;min-height:1.35em;color:var(--text)}
-:is(#printerTools,#jobPanel.workspace-column) #job .jobs-printer-heading {grid-area:1/1/2/-1;margin:0;align-items:center;gap:4px 10px}
-:is(#printerTools,#jobPanel.workspace-column) #job:has(#jobImage:not([hidden])) :is(.jobs-file,.jobs-printer-heading) {margin-right:calc(var(--preview) + 10px)}
-:is(#printerTools,#jobPanel.workspace-column) #monitorIdentity {font-size:var(--ui-detail-font);overflow-wrap:anywhere;min-width:0;color:var(--muted)}
-:is(#printerTools,#jobPanel.workspace-column) #job :is(#jobControlHint,#monitorIssue) {grid-column:1/-1;margin:0;overflow-wrap:anywhere}
-:is(#printerTools,#jobPanel.workspace-column) #job #monitorIssue {grid-row:3;color:var(--danger);font-weight:600}
-#monitor[data-phase=error] :is(#printerTools,#jobPanel.workspace-column) #job {border-color:var(--danger);background:color-mix(in srgb,var(--danger) 7%,var(--panel))}
-#monitor[data-phase=error] :is(#printerTools,#jobPanel.workspace-column) #job .connection {color:var(--danger)}
-#monitor:is([data-phase=error],[data-phase=offline]) :is(#printerTools,#jobPanel.workspace-column) #job :is(.jobs-percent,progress,#jobMetrics,.jobs-last,#timeHint) {display:none}
-#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job #monitorIssue {color:var(--muted)}
-#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job > * {opacity:1}
-#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job .jobs-file {color:var(--muted);font-size:1em}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-printer-heading {grid-area:1/1/2/-1;margin:0;align-items:center;gap:4px 10px}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #monitorIdentity {font-size:var(--ui-detail-font);overflow-wrap:anywhere;min-width:0;color:var(--muted)}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job :is(#jobControlHint,#monitorIssue) {grid-column:1/-1;margin:0;overflow-wrap:anywhere}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job #monitorIssue {grid-row:3;color:var(--danger);font-weight:600}
+#monitor[data-phase=error] :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job {border-color:var(--danger);background:color-mix(in srgb,var(--danger) 7%,var(--panel))}
+#monitor[data-phase=error] :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .connection {color:var(--danger)}
+#monitor:is([data-phase=error],[data-phase=offline]) :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job :is(.jobs-percent,progress,#jobMetrics,.jobs-last,#timeHint) {display:none}
+#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job #monitorIssue {color:var(--muted);grid-row:auto}
+#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job > * {opacity:1}
+#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-file {color:var(--muted);font-size:1em;grid-row:auto}
 #monitor[data-phase=offline] .workspace-column :is(.readouts,#nozzleCards,#slots) {opacity:.55}
-#monitor:is([data-phase=error],[data-phase=offline]) :is(#printerTools,#jobPanel.workspace-column) #job[data-active=false] .jobs-file,
-#monitor[data-phase=complete] :is(#printerTools,#jobPanel.workspace-column) #job:has(.jobs-last:not([hidden])) .jobs-file {display:none}
-#monitor[data-phase=error] :is(#printerTools,#jobPanel.workspace-column) #job #monitorIssue {font-size:1.08em}
-#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job #monitorIssue {grid-row:auto}
-#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job .jobs-file {grid-row:auto}
-#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job .jobs-printer-heading {min-height:0}
-#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column) #job .connection {font-size:1.15em;font-weight:600}
-#monitor :is(#printerTools,#jobPanel.workspace-column) #job:has(#jobImage:not([hidden])) {min-height:calc(var(--preview) + 2 * var(--inset) + 2px)}
-:is(#printerTools,#jobPanel.workspace-column) #job #monitorClear {display:inline-flex;align-items:center;gap:6px;border:1px solid var(--blue);padding:7px 12px}
-:is(#printerTools,#jobPanel.workspace-column) #job .jobs-actions:has(#monitorClear:not([hidden])) {justify-content:space-between}
-:is(#printerTools,#jobPanel.workspace-column) #job #monitorIdentity {font-variant-numeric:tabular-nums}
-#monitor[data-phase=paused] :is(#printerTools,#jobPanel.workspace-column) #job {border-color:var(--warn)}
-#monitor[data-phase=paused] :is(#printerTools,#jobPanel.workspace-column) #job .jobs-percent {color:var(--warn)}
-#monitor[data-phase=heating] :is(#printerTools,#jobPanel.workspace-column) #job :is(progress,.jobs-percent,#time) {display:none}
-#monitor[data-phase=heating] :is(#jobPanel,#printerTools).workspace-column #readingsPanel dd strong {color:var(--reading-color,var(--text))}
-#monitor[data-phase=ready] :is(#printerTools,#jobPanel.workspace-column) #job .connection {font-size:1.18em;font-weight:600}
-:is(#printerTools,#jobPanel.workspace-column) #job .jobs-model:has(#jobImage:not([hidden])) .jobs-media-frame {height:100%}
-:is(#printerTools,#jobPanel.workspace-column) #job-title {display:flex;align-items:center;gap:7px;font-size:var(--ui-heading-font)}
-:is(#printerTools,#jobPanel.workspace-column) #job .jobs-printer-identity {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
-:is(#printerTools,#jobPanel.workspace-column) #job[data-active=false] .jobs-file {font-size:1em;font-weight:400;color:var(--muted)}
-:is(#printerTools,#jobPanel.workspace-column) #job:has(.jobs-last:not([hidden])) .jobs-file {display:none}
-:is(#printerTools,#jobPanel.workspace-column) #job .connection {font-size:1.04em;white-space:normal;overflow-wrap:anywhere}
-:is(#printerTools,#jobPanel.workspace-column) #job .connection::before {width:9px;height:9px}
-:is(#printerTools,#jobPanel.workspace-column) #job .jobs-link {border:none;background:none;color:var(--blue);font-size:.91em}
-:is(#printerTools,#jobPanel.workspace-column) #job .jobs-percent {grid-area:3/1;color:var(--blue);font-size:2.35em;line-height:1.14;letter-spacing:-.03em}
-:is(#printerTools,#jobPanel.workspace-column) #job #remaining {grid-area:3/2;text-align:right;font-size:1.33em;line-height:1.2;overflow-wrap:anywhere}
-:is(#printerTools,#jobPanel.workspace-column) #job #remaining small {display:block;margin-top:.25em;font-size:.73em;font-weight:400;color:var(--muted)}
-:is(#printerTools,#jobPanel.workspace-column) #job progress {grid-area:4/1/5/-1;height:8px;border-radius:16px}
-:is(#printerTools,#jobPanel.workspace-column) #job progress::-webkit-progress-value,:is(#printerTools,#jobPanel.workspace-column) #job progress::-webkit-progress-bar {border-radius:16px}
-:is(#printerTools,#jobPanel.workspace-column) #layers {grid-area:5/1}
-:is(#printerTools,#jobPanel.workspace-column) #finishTime {grid-area:5/2;text-align:right}
-:is(#printerTools,#jobPanel.workspace-column) #job :is(#elapsed,#filament) {font-size:.76em;color:var(--muted);overflow-wrap:anywhere}
-:is(#printerTools,#jobPanel.workspace-column) #elapsed {grid-area:6/1}
-:is(#printerTools,#jobPanel.workspace-column) #filament {grid-area:6/2;text-align:right}
-:is(#printerTools,#jobPanel.workspace-column) #job :is(.jobs-last,.jobs-completion-hint,.jobs-actions,#actionStatus,#timeHint) {
+#monitor:is([data-phase=error],[data-phase=offline]) :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job[data-active=false] .jobs-file,
+#monitor[data-phase=complete] :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job:has(.jobs-last:not([hidden])) .jobs-file {display:none}
+#monitor[data-phase=error] :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job #monitorIssue {font-size:1.08em}
+#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-printer-heading {min-height:0}
+#monitor[data-phase=offline] :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .connection {font-size:1.15em;font-weight:600}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job #monitorClear {display:inline-flex;align-items:center;gap:6px;border:1px solid var(--blue);padding:7px 12px}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-actions:has(#monitorClear:not([hidden])) {justify-content:space-between}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job #monitorIdentity {font-variant-numeric:tabular-nums}
+#monitor[data-phase=paused] :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job {border-color:var(--warn)}
+#monitor[data-phase=paused] :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-percent {color:var(--warn)}
+#monitor[data-phase=heating] :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job :is(progress,.jobs-percent,#time) {display:none}
+#monitor[data-phase=heating] .workspace-column:not(#jobStrip) #readingsPanel dd strong {color:var(--reading-color,var(--text))}
+#monitor[data-phase=ready] :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .connection {font-size:1.18em;font-weight:600}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-model:has(#jobImage:not([hidden])) .jobs-media-frame {height:100%}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job-title {display:flex;align-items:center;gap:7px;font-size:var(--ui-heading-font)}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-printer-identity {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job[data-active=false] .jobs-file {font-size:1em;font-weight:400;color:var(--muted)}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job:has(.jobs-last:not([hidden])) .jobs-file {display:none}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .connection {font-size:1.04em;white-space:normal;overflow-wrap:anywhere}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .connection::before {width:9px;height:9px}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-link {border:none;background:none;color:var(--blue);font-size:.91em}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-percent {grid-area:3/1;color:var(--blue);font-size:2.35em;line-height:1.14;letter-spacing:-.03em}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job #remaining {grid-area:3/2;text-align:right;font-size:1.33em;line-height:1.2;overflow-wrap:anywhere}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job #remaining small {display:block;margin-top:.25em;font-size:.73em;font-weight:400;color:var(--muted)}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job progress {grid-area:4/1/5/-1;height:8px;border-radius:16px}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job progress::-webkit-progress-value,:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job progress::-webkit-progress-bar {border-radius:16px}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #layers {grid-area:5/1}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #finishTime {grid-area:5/2;text-align:right}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job :is(#elapsed,#filament) {font-size:.76em;color:var(--muted);overflow-wrap:anywhere}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #elapsed {grid-area:6/1}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #filament {grid-area:6/2;text-align:right}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job :is(.jobs-last,.jobs-completion-hint,.jobs-actions,#actionStatus,#timeHint) {
   grid-column:1/-1;min-width:0;font-size:.93em;overflow-wrap:anywhere
 }
-:is(#printerTools,#jobPanel.workspace-column) #job .jobs-last {grid-row:3}
-:is(#printerTools,#jobPanel.workspace-column) #job .jobs-completion-hint {grid-row:4}
-:is(#printerTools,#jobPanel.workspace-column) #job #jobActions {display:flex;gap:.8em;padding:0;margin-top:.7em}
-:is(#printerTools,#jobPanel.workspace-column) #job #jobActions:not(:has(button:not([hidden]))) {display:none}
-:is(#printerTools,#jobPanel.workspace-column) #jobActions button {min-width:0;flex:1.45 1 0;padding:.77em .28em;font-size:1.05em;
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-last {grid-row:3}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-completion-hint {grid-row:4}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job #jobActions {display:flex;gap:.8em;padding:0;margin-top:.7em}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job #jobActions:not(:has(button:not([hidden]))) {display:none}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #jobActions button {min-width:0;flex:1.45 1 0;padding:.77em .28em;font-size:1.05em;
   background:var(--action);color:var(--on-action);font-weight:600;border:1px solid transparent;border-radius:7px}
-:is(#printerTools,#jobPanel.workspace-column) #jobActions #cancelPrint {flex:1 1 0;background:none;color:var(--danger);border-color:transparent}
-:is(#printerTools,#jobPanel.workspace-column) #jobActions #cancelPrint.armed {background:#a53135;color:white}
-:is(#printerTools,#jobPanel.workspace-column) #jobActions button:hover {filter:brightness(.91)}
-:is(#printerTools,#jobPanel.workspace-column) #jobActions button:disabled {opacity:.55}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #jobActions #cancelPrint {flex:1 1 0;background:none;color:var(--danger);border-color:transparent}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #jobActions #cancelPrint.armed {background:#a53135;color:white}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #jobActions button:hover {filter:brightness(.91)}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #jobActions button:disabled {opacity:.55}
 :root[data-monitor-layout="camera"] :is(#printerTools,#jobPanel.workspace-column) > :is(details.panel,#nativePage) {
   padding-inline:var(--inset);border:1px solid var(--line);border-radius:var(--curve);background:var(--panel)
 }
@@ -1045,7 +1030,7 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 :root[data-monitor-layout="camera"] #monitor .slot {display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;
   align-items:center;gap:6px;padding:9px;text-align:left;min-width:0;line-height:1.3;color:var(--muted)}
 :root[data-monitor-layout="camera"] #monitor .slot.active {background:color-mix(in srgb,var(--blue) 10%,var(--bg))}
-.slot-check,.set-label {display:none}
+.slot-check {display:none}
 :root[data-monitor-layout="camera"] #monitor .slot-check {display:inline;color:var(--blue)}
 :root[data-monitor-layout="camera"] #monitor .slot span:first-child {grid-column:1/-1;grid-row:1;font-weight:650;font-size:1.12em;color:var(--text)}
 :root[data-monitor-layout="camera"] #monitor .slot.active span:first-child {color:var(--blue)}
@@ -1055,62 +1040,60 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 :root[data-monitor-layout="camera"] #monitor .slot.empty .spool {border:2px dashed var(--muted);background:none;opacity:.65}
 :root[data-monitor-layout="camera"] #monitor .slot.empty span:last-child {font-weight:400;color:var(--muted)}
 :root[data-monitor-layout="camera"] #monitor .slot[data-icon]::before {width:12px;height:12px}
-:is(#jobPanel,#printerTools).workspace-column #nozzleCards {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding-bottom:10px}
-:is(#jobPanel,#printerTools).workspace-column #nozzleCards button {display:grid;min-width:0;gap:4px;text-align:left;align-content:start;
+.workspace-column:not(#jobStrip) #nozzleCards {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding-bottom:10px}
+.workspace-column:not(#jobStrip) #nozzleCards button {display:grid;min-width:0;gap:4px;text-align:left;align-content:start;
   padding:8px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--text);white-space:normal;overflow-wrap:anywhere}
-:is(#jobPanel,#printerTools).workspace-column #nozzleCards button:disabled {opacity:1;cursor:default}
-:is(#jobPanel,#printerTools).workspace-column #nozzleCards button[aria-expanded=true] {border-color:var(--muted);box-shadow:inset 0 -3px var(--blue)}
-:is(#jobPanel,#printerTools).workspace-column #nozzleCards button[data-has-target=true] small {color:var(--blue);font-weight:600;overflow-wrap:anywhere}
-:is(#jobPanel,#printerTools).workspace-column #nozzleCards button:hover:enabled {border-color:var(--blue)}
-:is(#jobPanel,#printerTools).workspace-column #nozzleCards button span {font-weight:600}
-:is(#jobPanel,#printerTools).workspace-column #nozzleCards button:enabled span::after {content:"";float:right;width:6px;height:6px;margin:3px;
+.workspace-column:not(#jobStrip) #nozzleCards button:disabled {opacity:1;cursor:default}
+.workspace-column:not(#jobStrip) #nozzleCards button[aria-expanded=true] {border-color:var(--muted);box-shadow:inset 0 -3px var(--blue)}
+.workspace-column:not(#jobStrip) #nozzleCards button[data-has-target=true] small {color:var(--blue);font-weight:600;overflow-wrap:anywhere}
+.workspace-column:not(#jobStrip) #nozzleCards button:hover:enabled {border-color:var(--blue)}
+.workspace-column:not(#jobStrip) #nozzleCards button span {font-weight:600}
+.workspace-column:not(#jobStrip) #nozzleCards button:enabled span::after {content:"";float:right;width:6px;height:6px;margin:3px;
   border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
-:is(#jobPanel,#printerTools).workspace-column #nozzleCards button[aria-expanded=true] span::after {transform:rotate(225deg);color:var(--blue)}
-:is(#jobPanel,#printerTools).workspace-column #nozzleCards strong {font-size:1.14em}
-:is(#jobPanel,#printerTools).workspace-column #nozzleCards small {color:var(--muted);font-size:.84em}
-:is(#jobPanel,#printerTools).workspace-column #otherTools,:is(#jobPanel,#printerTools).workspace-column #readingsPanel:has(#nozzleCards:not([hidden])) #singleNozzle {display:none}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel .readout {border-top:1px solid var(--line);padding-block:5px}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel dd {flex-wrap:wrap}
-:root[data-monitor-layout="camera"] :is(#jobPanel,#printerTools).workspace-column #readingsPanel {position:relative;padding-bottom:0;order:0}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel .readouts {display:flex;flex-direction:column;gap:6px;padding:0 3px 10px}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel .readout {display:flex;align-items:center;gap:4px .6em;min-width:0;flex-wrap:wrap}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel dt {display:flex;align-items:center;gap:.65em;color:var(--text);font-size:1em;max-width:51%;overflow-wrap:anywhere}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel dt::before {content:"";flex:none;width:1.22em;height:1.22em;background:var(--reading-color,var(--muted));mask:var(--read-icon) center/contain no-repeat}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel dd {flex:1;display:flex;align-items:center;justify-content:end;gap:.25em;margin:0;min-width:0;font-size:1em}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel dd:not(.reading-detail) span {white-space:nowrap;color:var(--muted)}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel dd strong {font-size:1.16em;color:var(--text);white-space:nowrap}
-:is(#jobPanel,#printerTools).workspace-column .connection-footer {padding:0;border:0;position:absolute;top:14px;right:calc(var(--inset) + 20px);font-size:var(--ui-detail-font);max-width:40%}
-:root[data-monitor-layout="camera"] :is(#jobPanel,#printerTools).workspace-column #readingsPanel[open] summary.panel-title {padding-right:43%}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel[open] summary::before {position:absolute;right:var(--inset);width:7px}
-:is(#jobPanel,#printerTools).workspace-column #freshness {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-:is(#jobPanel,#printerTools).workspace-column .connection-meta {min-width:0}
-:is(#jobPanel,#printerTools).workspace-column .reading-trend-button {display:flex;align-items:center;gap:6px;flex:1;min-width:24px;
+.workspace-column:not(#jobStrip) #nozzleCards button[aria-expanded=true] span::after {transform:rotate(225deg);color:var(--blue)}
+.workspace-column:not(#jobStrip) #nozzleCards strong {font-size:1.14em}
+.workspace-column:not(#jobStrip) #nozzleCards small {color:var(--muted);font-size:.84em}
+.workspace-column:not(#jobStrip) #otherTools,.workspace-column:not(#jobStrip) #readingsPanel:has(#nozzleCards:not([hidden])) #singleNozzle {display:none}
+:root[data-monitor-layout="camera"] .workspace-column:not(#jobStrip) #readingsPanel {position:relative;padding-bottom:0;order:0}
+.workspace-column:not(#jobStrip) #readingsPanel .readouts {display:flex;flex-direction:column;gap:6px;padding:0 3px 10px}
+.workspace-column:not(#jobStrip) #readingsPanel .readout {display:flex;align-items:center;gap:4px .6em;min-width:0;flex-wrap:wrap;border-top:1px solid var(--line);padding-block:5px}
+.workspace-column:not(#jobStrip) #readingsPanel dt {display:flex;align-items:center;gap:.65em;color:var(--text);font-size:1em;max-width:51%;overflow-wrap:anywhere}
+.workspace-column:not(#jobStrip) #readingsPanel dt::before {content:"";flex:none;width:1.22em;height:1.22em;background:var(--reading-color,var(--muted));mask:var(--read-icon) center/contain no-repeat}
+.workspace-column:not(#jobStrip) #readingsPanel dd {flex:1;display:flex;align-items:center;justify-content:end;gap:.25em;margin:0;min-width:0;font-size:1em;flex-wrap:wrap}
+.workspace-column:not(#jobStrip) #readingsPanel dd:not(.reading-detail) span {white-space:nowrap;color:var(--muted)}
+.workspace-column:not(#jobStrip) #readingsPanel dd strong {font-size:1.16em;color:var(--text);white-space:nowrap}
+.workspace-column:not(#jobStrip) .connection-footer {padding:0;border:0;position:absolute;top:14px;right:calc(var(--inset) + 20px);font-size:var(--ui-detail-font);max-width:40%}
+:root[data-monitor-layout="camera"] .workspace-column:not(#jobStrip) #readingsPanel[open] summary.panel-title {padding-right:43%}
+.workspace-column:not(#jobStrip) #readingsPanel[open] summary::before {position:absolute;right:var(--inset);width:7px}
+.workspace-column:not(#jobStrip) #freshness {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.workspace-column:not(#jobStrip) .connection-meta {min-width:0}
+.workspace-column:not(#jobStrip) .reading-trend-button {display:flex;align-items:center;gap:6px;flex:1;min-width:24px;
   max-width:65%;min-height:28px;padding:2px 6px;background:transparent;border-color:transparent;color:var(--muted)}
-:is(#jobPanel,#printerTools).workspace-column .reading-trend-button:hover,:is(#jobPanel,#printerTools).workspace-column .reading-trend-button:focus-visible {border-color:var(--line)}
-:is(#jobPanel,#printerTools).workspace-column .reading-trend-button::after {content:"";flex:0 0 5px;height:5px;border:solid currentColor;
+.workspace-column:not(#jobStrip) .reading-trend-button:hover,.workspace-column:not(#jobStrip) .reading-trend-button:focus-visible {border-color:var(--line)}
+.workspace-column:not(#jobStrip) .reading-trend-button::after {content:"";flex:0 0 5px;height:5px;border:solid currentColor;
   border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translateY(-2px)}
-:is(#jobPanel,#printerTools).workspace-column .reading-trend-button[aria-expanded="true"]::after {transform:rotate(225deg) translateY(-2px)}
-:is(#jobPanel,#printerTools).workspace-column .reading-trend {display:block;flex:1;min-width:0;width:0;height:1.35em;color:var(--reading-color,var(--muted))}
-:is(#jobPanel,#printerTools).workspace-column .reading-trend-button[aria-expanded=true] .reading-trend {display:none}
-:is(#jobPanel,#printerTools).workspace-column .reading-trend-button[aria-expanded=true] {max-width:none;justify-content:end}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel .reading-trend-button .chart-legend {flex:1;justify-content:center;min-width:0;margin:0;line-height:1.35}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel .chart-legend span {white-space:normal;overflow-wrap:anywhere;font-size:12px;font-weight:400}
-:is(#jobPanel,#printerTools).workspace-column .sample-value {min-height:1.35em;line-height:1.35}
+.workspace-column:not(#jobStrip) .reading-trend-button[aria-expanded="true"]::after {transform:rotate(225deg) translateY(-2px)}
+.workspace-column:not(#jobStrip) .reading-trend {display:block;flex:1;min-width:0;width:0;height:1.35em;color:var(--reading-color,var(--muted))}
+.workspace-column:not(#jobStrip) .reading-trend-button[aria-expanded=true] .reading-trend {display:none}
+.workspace-column:not(#jobStrip) .reading-trend-button[aria-expanded=true] {max-width:none;justify-content:end}
+.workspace-column:not(#jobStrip) #readingsPanel .reading-trend-button .chart-legend {flex:1;justify-content:center;min-width:0;margin:0;line-height:1.35}
+.workspace-column:not(#jobStrip) #readingsPanel .chart-legend span {white-space:normal;overflow-wrap:anywhere;font-size:12px;font-weight:400}
+.workspace-column:not(#jobStrip) .sample-value {min-height:1.35em;line-height:1.35}
 #monitor.stale .reading-trend {visibility:hidden}
 #monitor[data-workspace].stale :is(#manualBody,#calibrationPanel,#timerPanel) :is(input,button,select):disabled,
 #monitor[data-workspace].stale #jogStep label {cursor:not-allowed;opacity:.5}
 #monitor[data-workspace].stale #manualHomeNotice {color:var(--muted)}
-:is(#jobPanel,#printerTools).workspace-column .readout:has(.reading-trend-button:not([hidden])) {cursor:pointer}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel .reading-detail {flex:1 0 100%;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);
+.workspace-column:not(#jobStrip) .readout:has(.reading-trend-button:not([hidden])) {cursor:pointer}
+.workspace-column:not(#jobStrip) #readingsPanel .reading-detail {flex:1 0 100%;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);
   gap:3px;cursor:auto;margin:0;padding:0;line-height:1.35}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel .reading-detail [hidden] {display:none!important}
-:is(#jobPanel,#printerTools).workspace-column .reading-detail .chart {height:158px;touch-action:pan-y}
-:is(#jobPanel,#printerTools).workspace-column .reading-detail .chart:focus-visible {outline:1px solid var(--blue);border-radius:4px}
+.workspace-column:not(#jobStrip) #readingsPanel .reading-detail [hidden] {display:none!important}
+.workspace-column:not(#jobStrip) .reading-detail .chart {height:clamp(150px,21vh,235px);touch-action:pan-y}
+.workspace-column:not(#jobStrip) .reading-detail .chart:focus-visible {outline:1px solid var(--blue);border-radius:4px}
 .plot-head {display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:space-between}
 .plot-head .chart-legend {margin:0;gap:4px 10px;color:var(--muted)}
-:is(#jobPanel,#printerTools).workspace-column .connection-footer:has(#readingsRange:not([hidden])) {flex-wrap:nowrap;top:8px;max-width:48%}
-:is(#jobPanel,#printerTools).workspace-column #readingsRange {flex:none;font-size:12px;padding:4px 5px;max-width:100%;margin:0}
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel:has(#readingsRange:not([hidden])) summary.panel-title {padding-right:52%}
+.workspace-column:not(#jobStrip) .connection-footer:has(#readingsRange:not([hidden])) {flex-wrap:nowrap;top:8px;max-width:48%}
+.workspace-column:not(#jobStrip) #readingsRange {flex:none;font-size:12px;padding:4px 5px;max-width:100%;margin:0}
+.workspace-column:not(#jobStrip) #readingsPanel:has(#readingsRange:not([hidden])) summary.panel-title {padding-right:52%}
 :is(#printerTools,#jobPanel.workspace-column) :is(#bedTempForm,.nozzle-controls) {display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);padding:0;gap:5px;align-items:center}
 :is(#printerTools,#jobPanel.workspace-column) #bedTempForm :is(h2,#bedTempCurrent,#dismissBedTemp,#bedTempPrinter) {display:none}
 :is(#printerTools,#jobPanel.workspace-column) #bedTempForm :is(#bedTempPrinter,#bedTempStatus,#bedPresets) {grid-column:1/-1;margin:0;font-size:12px;overflow-wrap:anywhere}
@@ -1127,7 +1110,7 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 #serviceDeck .heaters label {position:relative}
 #serviceDeck .heaters label::after {position:absolute;top:50%;right:9px;transform:translateY(-50%);pointer-events:none}
 #serviceDeck .heaters button:focus-visible {outline-offset:0}
-#serviceDeck .heaters > strong {display:grid;grid-template-columns:16px 1fr;align-items:center;gap:2px 6px}
+#serviceDeck .heaters > strong {display:grid;grid-template-columns:16px 1fr;align-items:center;gap:2px 6px;font-size:13px;overflow-wrap:anywhere}
 #serviceDeck .heaters > strong::before {content:"";width:16px;height:16px;background:var(--reading-color,var(--muted));mask:var(--read-icon) center/contain no-repeat}
 #serviceDeck .heaters > strong small {grid-column:2;white-space:nowrap;font-variant-numeric:tabular-nums}
 :is(#printerTools,#jobPanel.workspace-column) #bedTempForm #bedPresets {grid-row:2}
@@ -1142,12 +1125,12 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 :is(#printerTools,#jobPanel.workspace-column) #bedTempForm #applyBedTemp::before {display:none}
 :is(#printerTools,#jobPanel.workspace-column) #bedTempForm #bedTempOff {grid-area:1/3;margin:0}
 :is(#printerTools,#jobPanel.workspace-column) :is(#bedPresets,#nozzlePresets) button {min-height:26px;padding:3px;flex:1 1 44px}
-:is(#jobPanel,#printerTools).workspace-column .reading-detail {cursor:default}
+.workspace-column:not(#jobStrip) .reading-detail {cursor:default}
 @media(max-width:490px) {
-  :is(#printerTools,#jobPanel.workspace-column) #job[data-active=true] {padding-block:10px;gap:.38em .5em}
-  :is(#printerTools,#jobPanel.workspace-column) #job[data-active=true] .jobs-percent {font-size:1.8em}
-  :is(#printerTools,#jobPanel.workspace-column) #job[data-active=true] #jobActions {margin-top:3px}
-  :is(#printerTools,#jobPanel.workspace-column) #job[data-active=true] #jobActions button {padding-block:8px}
+  :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job[data-active=true] {padding-block:10px;gap:.38em .5em}
+  :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job[data-active=true] .jobs-percent {font-size:1.8em}
+  :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job[data-active=true] #jobActions {margin-top:3px}
+  :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job[data-active=true] #jobActions button {padding-block:8px}
 }
 .sample-value {display:block;min-height:1.45em;text-align:center;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .plot-surface {position:relative}
@@ -1165,7 +1148,6 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
 #serviceDeck .nozzle-controls .heat-long {display:none}
 #serviceDeck .nozzle-controls .heat-short {display:inline}
 #serviceDeck [data-heat]:enabled {color:var(--blue);font-weight:600}
-#serviceDeck .heaters > strong {font-size:13px;overflow-wrap:anywhere}
 #serviceDeck #heatResult {grid-column:1/-1;color:var(--muted);font-size:12px}
 #serviceDeck #heatResult:empty {display:none}
 #monitor[data-workspace] .service-panel .manual-heading {display:none}
@@ -1179,34 +1161,32 @@ main:has(.dashboard.stale) #job > * {opacity:.65}
   :root[data-monitor-layout="camera"] #printerTools {position:sticky;top:min(8px,calc(100vh - var(--rail-height,0px) - 8px))}
 }
 @media(max-width:820px) {
-  :root[data-monitor-layout="camera"] #monitor {grid-template-columns:minmax(0,1fr)}
+  :root[data-monitor-layout="camera"] #monitor {grid-template-columns:minmax(0,1fr);position:relative}
   #monitor #jobPanel:not(.jobs-card),:root[data-monitor-layout="camera"] #monitor .monitor-main {display:contents}
-  :root[data-monitor-layout="camera"] #monitor {position:relative}
-  #monitor :is(#jobPanel,#printerTools).workspace-column :is(#camera,#cameraBar,#cameraOpen) {order:-6}
+  #monitor .workspace-column:not(#jobStrip) :is(#camera,#cameraBar,#cameraOpen) {order:-6}
   :root[data-monitor-layout="camera"] #printerTools {display:contents}
-  :is(#printerTools,#jobPanel.workspace-column) #job {order:-9}
+  :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job {order:-9}
   :is(#printerTools,#jobPanel.workspace-column) #materials {order:-8}
-  :is(#jobPanel,#printerTools).workspace-column #readingsPanel {order:-4}
-  :is(#jobPanel,#printerTools).workspace-column #temperaturesPanel {order:-3}
+  .workspace-column:not(#jobStrip) #readingsPanel {order:-4}
+  .workspace-column:not(#jobStrip) #temperaturesPanel {order:-3}
   :is(#printerTools,#jobPanel.workspace-column) :is(#printerDetails,#nativePage) {order:3}
-  :is(#jobPanel,#printerTools).workspace-column #cameraImage {max-height:55vh}
+  .workspace-column:not(#jobStrip) #cameraImage {max-height:55vh}
   :root[data-monitor-layout="camera"] .view-tabs button {font-size:13px;padding:8px}
   :root[data-monitor-layout="camera"] #devicePicker {font-size:13px}
 }
 @media(max-width:490px) {
   :root[data-monitor-layout="camera"] {--inset:11px}
-  :is(#printerTools,#jobPanel.workspace-column) #job {--preview:42px}
-  :is(#jobPanel,#printerTools).workspace-column #nozzleCards button {padding:5px;font-size:12px}
+  .workspace-column:not(#jobStrip) #nozzleCards button {padding:5px;font-size:12px}
   :root[data-monitor-layout="camera"] #monitor .slot {display:flex;flex-direction:column;padding:6px;align-items:start}
   :root[data-monitor-layout="camera"] #monitor .slot[data-icon]::before {right:3px;top:4px;width:10px;height:10px}
-  :is(#printerTools,#jobPanel.workspace-column) #job .jobs-file {font-size:1.18em}
-  :is(#jobPanel,#printerTools).workspace-column #readingsPanel .readout {gap:.4em}
-  :is(#printerTools,#jobPanel.workspace-column) #job #remaining {font-size:1.18em}
-  :is(#jobPanel,#printerTools).workspace-column #readingsPanel dt {max-width:43%}
-  :is(#printerTools,#jobPanel.workspace-column) #jobActions button {font-size:.95em}
+  :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .jobs-file {font-size:1.18em}
+  .workspace-column:not(#jobStrip) #readingsPanel .readout {gap:.4em}
+  :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job #remaining {font-size:1.18em}
+  .workspace-column:not(#jobStrip) #readingsPanel dt {max-width:43%}
+  :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #jobActions button {font-size:.95em}
   :root[data-monitor-layout="camera"] #monitor summary.panel-title {flex-wrap:wrap;font-size:14px;gap:6px}
   :root[data-monitor-layout="camera"] .view-tabs {flex-wrap:wrap}
-  :is(#jobPanel,#printerTools).workspace-column .connection-footer {max-width:35%}
+  .workspace-column:not(#jobStrip) .connection-footer {max-width:35%}
   :is(#printerTools,#jobPanel.workspace-column) .foldable-title {white-space:normal}
 }
 /* Lucide: Thermometer, Heater, Fan, Gauge, Box
@@ -1250,7 +1230,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
-:root[data-monitor-layout="camera"] {
+:root {
   --icon-nozzle:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 3h8v5H8zM5 8h14v6H5zM7 14l3.5 5h3l3.5-5M12 19v2.5'/%3E%3C/svg%3E");
   --icon-bed:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 11.5h13L22 17H2zM2 17v3.5h20V17M7 8c1.8-2-1.6-3 0-5M12 8c1.8-2-1.6-3 0-5M17 8c1.8-2-1.6-3 0-5'/%3E%3C/svg%3E");
   --icon-chamber:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20V4h16v16zM7.5 16.5h9M9.5 13c1.8-2-1.6-3 0-5.5M14.5 13c1.8-2-1.6-3 0-5.5'/%3E%3C/svg%3E");
@@ -1261,24 +1241,22 @@ SOFTWARE.
   --icon-clear:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4v6h6M3 10a9 9 0 1 1 1 7M12 8v5M12 16v.2'/%3E%3C/svg%3E");
   --icon-up:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21V3M5 10l7-7 7 7'/%3E%3C/svg%3E");
 }
-:root[data-monitor-layout="camera"] #settingsButton {--action-icon:var(--icon-gear)}
+[data-icon="settings"] {--action-icon:var(--icon-gear)}
 :root[data-monitor-layout="camera"] :is(#singleNozzle,.nozzle-label,.fleet-readings [data-nozzle]) {--read-icon:var(--icon-nozzle);--reading-color:var(--blue)}
 :root[data-monitor-layout="camera"] :is(#bedReading,.bed-label,.fleet-readings [data-bed]) {--read-icon:var(--icon-bed);--reading-color:var(--bed-series)}
 :root[data-monitor-layout="camera"] #chamberReading {--read-icon:var(--icon-chamber)}
-:root[data-monitor-layout="camera"] .mc-level {--image:var(--icon-level)}
-:root[data-monitor-layout="camera"] .mc-shaper {--image:var(--icon-shaper)}
-:root[data-monitor-layout="camera"] .mc-clear {--image:var(--icon-clear)}
-:root[data-monitor-layout="camera"] .mc-up {--image:var(--icon-up)}
-:root[data-monitor-layout="camera"][data-theme="dark"] .fleet-readings {--blue:#66dec7;--bed-series:#ffb268}
-:root[data-monitor-layout="camera"] :is(.z-plate,.jog-nozzle) {display:none}
-:root[data-monitor-layout="camera"] .jog-pad::after {background:var(--muted);mask:var(--icon-nozzle) center/28px 28px no-repeat}
-:root[data-monitor-layout="camera"] .z-row .motion-buttons::before {
+.mc-level {--image:var(--icon-level)}
+.mc-shaper {--image:var(--icon-shaper)}
+.mc-clear {--image:var(--icon-clear)}
+.mc-up {--image:var(--icon-up)}
+.jog-pad::after {background:var(--muted);mask:var(--icon-nozzle) center/28px 28px no-repeat}
+.z-row .motion-buttons::before {
   content:"";grid-row:2;place-self:center;width:40px;height:40px;background:var(--muted);
   mask:var(--moving-icon) center/contain no-repeat;visibility:hidden}
-:root[data-monitor-layout="camera"] .z-row:has(#zPart[data-part=bed]) .motion-buttons::before {--moving-icon:var(--icon-platform);visibility:visible}
-:root[data-monitor-layout="camera"] .z-row:has(#zPart[data-part=nozzle]) .motion-buttons::before {--moving-icon:var(--icon-nozzle);visibility:visible;width:30px}
-:is(#jobPanel,#printerTools).workspace-column #fanReading {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M10.827%2016.379a6.082%206.082%200%200%201-8.618-7.002l5.412%201.45a6.082%206.082%200%200%201%207.002-8.618l-1.45%205.412a6.082%206.082%200%200%201%208.618%207.002l-5.412-1.45a6.082%206.082%200%200%201-7.002%208.618l1.45-5.412Z%22%2F%3E%3Cpath%20d%3D%22M12%2012v.01%22%2F%3E%3C%2Fsvg%3E")}
-:is(#jobPanel,#printerTools).workspace-column #speedReading,.fleet-readings [data-speed] {--read-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m12%2014%204-4%22%2F%3E%3Cpath%20d%3D%22M3.34%2019a10%2010%200%201%201%2017.32%200%22%2F%3E%3C%2Fsvg%3E")}
+.z-row:has(#zPart[data-part=bed]) .motion-buttons::before {--moving-icon:var(--icon-platform);visibility:visible}
+.z-row:has(#zPart[data-part=nozzle]) .motion-buttons::before {--moving-icon:var(--icon-nozzle);visibility:visible;width:30px}
+.workspace-column:not(#jobStrip) #fanReading {--read-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.827 16.379a6.082 6.082 0 0 1-8.618-7.002l5.412 1.45a6.082 6.082 0 0 1 7.002-8.618l-1.45 5.412a6.082 6.082 0 0 1 8.618 7.002l-5.412-1.45a6.082 6.082 0 0 1-7.002 8.618l1.45-5.412Z'/%3E%3Cpath d='M12 12v.01'/%3E%3C/svg%3E")}
+.workspace-column:not(#jobStrip) #speedReading,.fleet-readings [data-speed] {--read-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 14 4-4'/%3E%3Cpath d='M3.34 19a10 10 0 1 1 17.32 0'/%3E%3C/svg%3E")}
 /* Shared modern layout. Use the same DOM and event handlers in both layouts. */
 :root[data-monitor-layout="camera"] #jobs {gap:var(--gap);padding-top:0;--pad:14px}
 :root[data-monitor-layout="camera"] #jobs .fleet-toolbar {gap:10px;align-items:center}
@@ -1444,10 +1422,18 @@ SOFTWARE.
 #deviceNotice, #errorNotice {margin:0;padding:8px 12px;border:1px solid var(--line);border-radius:8px;
   background:var(--panel);color:var(--warn);overflow-wrap:anywhere;font-size:14px}
 #deviceNotice[data-transfer] {color:var(--blue)}
-#deviceNotice[data-warning] {display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;
-  margin-bottom:var(--gap);padding:9px 12px;border-left:3px solid var(--warn);background:color-mix(in srgb,var(--warn) 7%,var(--panel))}
-#deviceNotice[data-warning] span {color:var(--text);font-size:.94em}
-#deviceNotice[data-warning] button {color:var(--warn);border:0;background:none;text-decoration:underline;padding:4px;margin-left:auto}
+#job #monitorIdentity {display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;min-width:0}
+#job #monitorAddress,#job #deviceNotice {margin:0;padding:0;border:0;background:none;font:inherit;line-height:1.45;min-width:0}
+#job #monitorAddress {color:var(--muted);cursor:copy;font-variant-numeric:tabular-nums}
+#job #monitorAddress:hover,#job #monitorAddress[data-copied] {color:var(--blue)}
+#job #monitorAddress[data-copied]::after {content:" ✓"}
+#job #deviceNotice {display:flex;flex-wrap:wrap;gap:3px 10px;color:var(--blue)}
+#job #deviceNotice button {background:none;border:0;padding:0;text-align:start;color:var(--warn);font:inherit;font-weight:600;overflow-wrap:anywhere}
+#job #deviceNotice button::before {content:"⚠ ";font-size:1.08em}
+#job #deviceNotice button:hover,#job #monitorAddress:hover {text-decoration:underline}
+#monitor[data-workspace] #job .printer-info {display:grid;place-items:center;width:30px;height:30px;background:none;border:0;padding:5px;color:var(--text)}
+#job .printer-info svg {width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75}
+#monitor[data-workspace] #job .printer-info:hover {color:var(--blue);background:var(--track)}
 #cameraMode {flex:1 1 100%;min-width:0;font:inherit}
 #cameraBar {display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;min-width:0;
   border-radius:var(--curve);background:var(--panel);border:1px solid var(--line);padding:4px 10px 4px 0}
@@ -1455,12 +1441,12 @@ SOFTWARE.
 #cameraHint {color:var(--muted);font-size:.92em;overflow-wrap:anywhere;flex:1 1 120px}
 #cameraWatch {color:var(--blue);background:none;border:0;margin-left:auto;font-weight:600}
 :is(#jobPanel,#printerTools.workspace-column):has(#camera:not([hidden])) #cameraBar {display:none}
-:is(#printerTools,#jobPanel.workspace-column) #operation {grid-column:1/-1;font-size:1.04em;font-weight:600;overflow-wrap:anywhere;
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #operation {grid-column:1/-1;font-size:1.04em;font-weight:600;overflow-wrap:anywhere;
   padding:.68em .8em;border-radius:6px;background:var(--bg);line-height:1.45;font-variant-numeric:tabular-nums}
-:is(#printerTools,#jobPanel.workspace-column) #operation[data-busy] {border-left:3px solid var(--blue);background:color-mix(in srgb,var(--blue) 9%,var(--panel))}
-:is(#printerTools,#jobPanel.workspace-column) #job[data-active=false]:has(#operation:not([hidden])) :is(.jobs-file,.jobs-last) {display:none}
-#monitor:is([data-phase=calibration],[data-phase=motion],[data-phase=busy]) :is(#printerTools,#jobPanel.workspace-column) #job[data-active=false] .jobs-file {display:none}
-#monitor:is([data-phase=calibration],[data-phase=motion]) :is(#printerTools,#jobPanel.workspace-column) #job .connection {font-size:1.15em;color:var(--blue);font-weight:600}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #operation[data-busy] {border-left:3px solid var(--blue);background:color-mix(in srgb,var(--blue) 9%,var(--panel))}
+:is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job[data-active=false]:has(#operation:not([hidden])) :is(.jobs-file,.jobs-last) {display:none}
+#monitor:is([data-phase=calibration],[data-phase=motion],[data-phase=busy]) :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job[data-active=false] .jobs-file {display:none}
+#monitor:is([data-phase=calibration],[data-phase=motion]) :is(#printerTools,#jobPanel.workspace-column,#jobStrip) #job .connection {font-size:1.15em;color:var(--blue);font-weight:600}
 #homeAdvice {margin:0;padding:8px 10px;border-left:3px solid var(--warn);border-radius:4px;
   background:color-mix(in srgb,var(--warn) 8%,var(--panel));line-height:1.45;overflow-wrap:anywhere}
 #homeAdvice:empty {display:none}
@@ -1487,29 +1473,28 @@ SOFTWARE.
 #monitor[data-workspace] .service-panel .section-icon {margin:0}
 #monitor[data-workspace] .service-panel summary:has(small:not(:empty))::before {margin-left:0}
 /* Modern workspace. The left column can grow without resizing the controls. */
-:is(#jobPanel,#printerTools).workspace-column #readingsPanel {padding-inline:var(--inset)}
-:is(#jobPanel,#printerTools).workspace-column .bed-value {display:inline-flex;align-items:baseline;gap:4px}
-:is(#jobPanel,#printerTools).workspace-column .reading-detail .chart {height:clamp(150px,21vh,235px)}
-:is(#jobPanel,#printerTools).workspace-column #files {height:var(--list-height,auto);overflow-y:auto;align-content:start;scrollbar-gutter:stable}
-:is(#jobPanel,#printerTools).workspace-column #files:empty {height:auto}
-:is(#jobPanel,#printerTools).workspace-column .workspace-toggle {display:inline-grid;place-items:center;flex:none;border:0;background:transparent;
+.workspace-column:not(#jobStrip) #readingsPanel {padding-inline:var(--inset)}
+.workspace-column:not(#jobStrip) .bed-value {display:inline-flex;align-items:baseline;gap:4px}
+.workspace-column:not(#jobStrip) #files {height:var(--list-height,auto);overflow-y:auto;align-content:start;scrollbar-gutter:stable}
+.workspace-column:not(#jobStrip) #files:empty {height:auto}
+.workspace-column:not(#jobStrip) .workspace-toggle {display:inline-grid;place-items:center;flex:none;border:0;background:transparent;
   padding:0;width:24px;height:24px;color:var(--muted);font:18px/1 "Segoe UI Symbol",sans-serif}
 .workspace-toggle,#cameraFold {display:none}
-:is(#jobPanel,#printerTools).workspace-column :is(.workspace-toggle,#cameraFold) svg {display:block;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-:is(#jobPanel,#printerTools).workspace-column .workspace-toggle:hover {color:var(--blue)}
-:is(#jobPanel,#printerTools).workspace-column #cameraFold {display:block;position:absolute;z-index:2;right:50%;top:18px;padding:4px 10px;
+.workspace-column:not(#jobStrip) :is(.workspace-toggle,#cameraFold) svg {display:block;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.workspace-column:not(#jobStrip) .workspace-toggle:hover {color:var(--blue)}
+.workspace-column:not(#jobStrip) #cameraFold {display:block;position:absolute;z-index:2;right:50%;top:18px;padding:4px 10px;
   background:#111921db;color:white;border:1px solid #ffffff38;border-radius:6px}
-:is(#jobPanel,#printerTools).workspace-column #camera[data-folded] {height:54px}
-:is(#jobPanel,#printerTools).workspace-column #camera[data-folded] .jobs-media-frame {visibility:hidden}
-:is(#jobPanel,#printerTools).workspace-column #camera[data-folded] :is(#cameraOpen,#cameraFold) {top:9px}
-:is(#jobPanel,#printerTools).workspace-column #camera[data-folded] #cameraFold {right:10px}
+.workspace-column:not(#jobStrip) #camera[data-folded] {height:54px}
+.workspace-column:not(#jobStrip) #camera[data-folded] .jobs-media-frame {visibility:hidden}
+.workspace-column:not(#jobStrip) #camera[data-folded] :is(#cameraOpen,#cameraFold) {top:9px}
+.workspace-column:not(#jobStrip) #camera[data-folded] #cameraFold {right:10px}
 @media(max-width:490px) {
   #serviceDeck .heaters {grid-template-columns:minmax(0,1fr);gap:5px}
   #serviceDeck .heaters > strong {grid-template-columns:16px 1fr auto}
   #serviceDeck .heaters > strong small {grid-column:3;margin:0}
-  :is(#jobPanel,#printerTools).workspace-column #cameraFold {right:42%}
-  :is(#jobPanel,#printerTools).workspace-column #readingsPanel .panel-title {gap:3px;padding-left:0}
-  :is(#jobPanel,#printerTools).workspace-column .connection-footer:has(#readingsRange:not([hidden])) .connection-meta {display:none}
+  .workspace-column:not(#jobStrip) #cameraFold {right:42%}
+  .workspace-column:not(#jobStrip) #readingsPanel .panel-title {gap:3px;padding-left:0}
+  .workspace-column:not(#jobStrip) .connection-footer:has(#readingsRange:not([hidden])) .connection-meta {display:none}
 }
 #quickLight[aria-pressed=true] {color:var(--warn)}
 #historyControlsMore {display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
@@ -1533,7 +1518,7 @@ SOFTWARE.
 /* Custom monitor columns use the same live controls and capability flags. */
 #monitor[data-workspace] .workspace-column > [data-block] {order:var(--block-order)!important}
 #monitor[data-workspace] [data-omitted]:not(#job),
-#monitor[data-workspace][data-phase=ready] #job[data-omitted][data-active=false]:not(:has(#monitorIssue:not([hidden]),#monitorClear:not([hidden]),#operation:not([hidden]))) {display:none!important}
+#monitor[data-workspace][data-phase=ready] #job[data-omitted][data-active=false]:not(:has(#deviceNotice:not([hidden]),#monitorIssue:not([hidden]),#monitorClear:not([hidden]),#operation:not([hidden]))) {display:none!important}
 #monitor[data-workspace] #serviceDeck:has(#manualPanel[hidden]) {display:none!important}
 #monitor[data-workspace] #readingsPanel .readouts {gap:0}
 #monitor[data-workspace] #readingsPanel .chart-legend {gap:4px 8px}
@@ -1562,8 +1547,11 @@ SOFTWARE.
 }
 :root[data-monitor-layout="camera"] #monitor[data-focus] {grid-template-columns:minmax(0,1fr)}
 #monitor[data-focus] :is(#printerTools,#jobPanel.workspace-column) {display:contents}
-#monitor[data-focus] .workspace-column > [data-block]:not(#job):not(.monitor-main):not(#readingsPanel),
-#monitor[data-focus="files-section"] #readingsPanel,#monitor[data-focus="readingsPanel"] .monitor-main {display:none!important}
+#monitor[data-focus] #readingDock {display:contents}
+#monitor[data-focus] .workspace-column > :not(#job,[data-wide],:has([data-wide])) {display:none!important}
+#monitor[data-focus] .workspace-column > :is([data-wide],:has([data-wide])) {grid-column:1/-1;position:static}
+#monitor[data-focus] #readingsPanel {position:relative}
+#monitor[data-focus] #manualPanel .manual-body {max-width:820px;margin-inline:auto}
 #monitor[data-focus] .workspace-column > #job[data-block] {order:-10!important}
 #monitor[data-focus] #readingsPanel .reading-detail .chart {height:clamp(220px,38vh,450px)}
 @media(max-width:820px) {
@@ -1578,8 +1566,7 @@ SOFTWARE.
 #workspaceEditor h2 {margin:0;font-size:1.15em}
 #workspacePrinter {color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .workspace-content {overflow:auto;padding:14px 18px;background:var(--bg)}
-.workspace-split {flex-wrap:nowrap;margin-bottom:12px;font-variant-numeric:tabular-nums}
-.workspace-split {position:relative;justify-content:space-between}
+.workspace-split {flex-wrap:nowrap;margin-bottom:12px;font-variant-numeric:tabular-nums;position:relative;justify-content:space-between}
 #workspaceWidth {position:absolute;left:31%;width:38%;margin:0;min-width:0;cursor:ew-resize;accent-color:var(--blue);padding:0}
 #workspaceLists {position:relative;display:grid;grid-template-columns:calc(var(--split) - 6px) minmax(0,1fr);gap:12px}
 #workspaceDivider {position:absolute;top:0;bottom:0;left:var(--split);width:12px;transform:translateX(-50%);cursor:ew-resize;touch-action:none}
@@ -1635,6 +1622,202 @@ SOFTWARE.
 #printSlotHint:empty {display:none}
 #historyControlsMore [hidden] {display:none}
 @media(max-width:600px){#historyControlsMore {width:100%} #historyControlsMore select {flex:1}}
+/* Keep the printer header and actions full width. Only reserve space for a real preview. */
+#monitor[data-workspace] .workspace-column #job:has(#jobImage:not([hidden])) {
+  grid-template-columns:clamp(112px,34%,230px) minmax(0,1fr) minmax(0,1fr);column-gap:12px;
+}
+#monitor[data-workspace] #job:has(#jobImage:not([hidden])) .jobs-file {grid-column:2/-1;font-size:1.08em}
+#monitor[data-workspace] #job:has(#jobImage:not([hidden])) :is(.jobs-percent,#layers,#elapsed) {grid-column:2}
+#monitor[data-workspace] #job:has(#jobImage:not([hidden])) :is(#remaining,#finishTime,#filament) {grid-column:3}
+#monitor[data-workspace] #job:has(#jobImage:not([hidden])) :is(progress,.jobs-last,.jobs-completion-hint,:where(#monitorIssue)) {grid-column:2/-1}
+#monitor[data-workspace] #job:has(#jobImage:not([hidden])) #jobActions {grid-area:auto/1/auto/-1;margin-top:3px}
+#monitor[data-workspace] #job .jobs-model .jobs-media-frame {position:absolute;inset:0;height:auto}
+#monitor[data-workspace] #job .jobs-model:has(canvas) img {opacity:0}
+#monitor[data-workspace] #job .jobs-model canvas {position:absolute;inset:6%;width:88%;height:88%;object-fit:contain}
+#monitor[data-workspace] #job #zoomModel {position:absolute;inset:0;width:100%;height:100%;padding:0;
+  color:var(--muted);background:transparent;cursor:zoom-in;border:none;border-radius:7px}
+#zoomModel svg {position:absolute;top:6px;right:6px;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6}
+#monitor[data-workspace] #job #zoomModel:is(:hover,:focus-visible) {color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
+#modelViewer {padding:0;width:min(760px,88vw);max-height:88vh}
+#modelViewer header {display:flex;align-items:center;gap:12px;padding:12px 16px}
+#modelViewer strong {overflow-wrap:anywhere;flex:1}
+#modelViewer canvas {display:block;width:100%;height:min(62vh,550px);object-fit:contain;padding:22px;background:var(--bg)}
+@container(max-width:410px) {
+  #monitor[data-workspace] .workspace-column #job:has(#jobImage:not([hidden])) {grid-template-columns:28% minmax(0,1fr) minmax(0,1fr);column-gap:7px}
+  #monitor[data-workspace] #job:has(#jobImage:not([hidden])) .jobs-file {grid-column:1/-1;font-size:1em}
+  #monitor[data-workspace] #job .jobs-model:has(#jobImage:not([hidden])) {grid-row:3/7;min-height:82px}
+  #monitor[data-workspace] #job:has(#jobImage:not([hidden])) .jobs-percent {font-size:1.65em}
+}
+/* Dedicated catalog and compact controls for the adaptive monitor. */
+#fileView {padding:6px;flex:none}
+#fileView svg,#quickFiles header button svg,#printerLinks svg,#fileDock .workspace-toggle svg {display:block;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+#monitor[data-workspace] #files {grid-auto-rows:max-content}
+#fileDock {width:min(86vw,1460px);height:82vh;max-height:calc(100vh - 24px);max-width:calc(100vw - 24px);padding:0;
+  border:1px solid var(--line);border-radius:var(--curve);color:var(--text);background:var(--panel);margin:auto;
+  box-shadow:0 20px 70px #0005;overflow:auto;overscroll-behavior:contain}
+#fileDock::backdrop {background:rgba(8,10,12,.55)}
+html:has(#fileDock[open]) {overflow:hidden}
+#monitor #fileDock[open] {display:flex;flex-direction:column}
+#fileDock .catalog-head,#fileDock .catalog-foot {display:flex;align-items:center;gap:12px;padding:12px 16px;flex:none}
+#fileDock .catalog-head {border-bottom:1px solid var(--line);flex-wrap:wrap}
+#fileDock .catalog-head strong {font-size:var(--ui-heading-font)}
+#catalogPrinter {color:var(--muted);overflow-wrap:anywhere;flex:1;min-width:90px}
+#closeCatalog {margin-left:auto;font-size:20px;line-height:1;border:none;background:transparent;color:var(--text);padding:6px 9px}
+#closeCatalog:hover {background:var(--track)}
+#monitor #fileDock .monitor-main {display:block;position:relative;min-height:0;flex:1}
+#monitor #fileDock #files-section {position:static;border:0;background:transparent;padding:0;height:100%;margin:0;overflow:visible}
+#monitor #fileDock #files-section > summary {display:none!important}
+#catalogBody {position:absolute;inset:0;display:flex;flex-direction:column;min-height:0}
+#monitor #fileDock #files {flex:1;min-height:88px;height:auto;overflow-y:auto;align-content:start;scrollbar-gutter:stable;padding:4px 14px 12px}
+#monitor #fileDock .file-controls {padding:12px 16px;gap:8px}
+#monitor #fileDock #search {flex:1 1 124px;max-width:340px}
+#fileDock .catalog-foot {border-top:1px solid var(--line);margin-top:auto}
+#fileDock .catalog-foot #fileSelection {margin:0;padding:0;flex:1}
+#fileDock #printSelected {margin-left:auto;flex:none}
+#fileDock .catalog-foot:not(:has(> :not([hidden]))) {display:none}
+@media(max-width:680px) {#fileDock {width:96vw;height:92vh}}
+#monitor[data-workspace] #job .jobs-printer-heading {justify-content:flex-start;column-gap:5px}
+#monitor[data-workspace] #job .jobs-printer-identity {flex:1 1 auto;min-width:0;gap:5px 10px}
+#monitor[data-workspace] #job #monitorIdentity {order:4;flex-basis:100%}
+#monitor[data-workspace] #job #job-title {min-width:0;max-width:100%;font-size:1.24em}
+#monitor[data-workspace] #job :is(#devicePicker,#singlePrinterName) {font-size:inherit;color:var(--text);font-weight:650;max-width:100%;min-width:0}
+#monitor[data-workspace] #job #devicePicker {padding:3px 4px;cursor:pointer;background:var(--panel)}
+#monitor[data-workspace] #job #singlePrinterName {white-space:normal;overflow-wrap:anywhere}
+#monitor[data-workspace] #job .monitor-job-tools {margin-left:0}
+#monitor[data-workspace] #job #printerLinks {margin-left:auto;gap:0}
+:is(#files,#quickGrid)[data-list] {grid-template-columns:minmax(0,1fr);gap:3px}
+:is(#files,#quickGrid)[data-list] .file-card {display:flex;align-items:center;min-height:39px;border-radius:4px}
+:is(#files,#quickGrid)[data-list] .preview {width:35px;height:35px;flex:none;aspect-ratio:1}
+:is(#files,#quickGrid)[data-list] .preview svg {width:21px;height:21px}
+:is(#files,#quickGrid)[data-list] .file-name {min-width:0;padding:4px 8px}
+:is(#files,#quickGrid)[data-list] .file-name-label {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;block-size:auto}
+main:has(#monitor[hidden]) #printerLinks {display:none}
+#printerLinks {display:inline-flex;align-items:center;gap:4px}
+#printerLinks :is(button,a) {display:inline-grid;place-items:center;min-width:30px;height:30px;padding:5px;border:none;color:var(--text);background:transparent}
+#printerLinks :is(button,a):hover {color:var(--blue);background:var(--track)}
+#printerLinks #nativePage {font-size:0}
+#printerLinks #nativePage::before {font-size:15px;margin:0}
+#monitor[data-three] #printerDetails {display:none!important}
+#monitor[data-three]:not([data-focus]) #readingsPanel .reading-detail .chart {height:clamp(88px,calc(23vh - 128px),155px)}
+#monitor[data-three]:not([data-focus]) #camera:not([data-folded]) #cameraImage {min-height:0;max-height:clamp(145px,calc(30vh - 76px),355px);object-fit:contain}
+#monitor[data-three]:not([data-focus]) #readingsPanel .reading-detail {position:relative;gap:0}
+#monitor[data-three]:not([data-focus]) .sample-value {position:absolute;z-index:1;right:4px;top:0;background:var(--panel);pointer-events:none}
+#monitor[data-three]:not([data-focus]) .sample-value:empty {display:none}
+#monitor[data-three] #readingsPanel .readout {row-gap:0}
+@container(min-width:760px) {
+  #monitor[data-workspace][data-phase=ready] #job[data-active=false]:not(:has(.jobs-last:not([hidden]),#operation:not([hidden]),#monitorIssue:not([hidden]),#monitorClear:not([hidden]))) {
+    grid-template-columns:auto minmax(0,1fr);column-gap:16px
+  }
+  #monitor[data-workspace][data-phase=ready] #job[data-active=false]:not(:has(.jobs-last:not([hidden]),#operation:not([hidden]),#monitorIssue:not([hidden]),#monitorClear:not([hidden]))) .jobs-file {grid-area:1/1;color:var(--muted)}
+  #monitor[data-workspace][data-phase=ready] #job[data-active=false]:not(:has(.jobs-last:not([hidden]),#operation:not([hidden]),#monitorIssue:not([hidden]),#monitorClear:not([hidden]))) .jobs-printer-heading {grid-area:1/2;justify-content:flex-end;column-gap:10px}
+  #monitor[data-workspace][data-phase=ready] #job .jobs-printer-identity {flex:0 1 auto}
+  #monitor[data-workspace][data-phase=ready] #job #monitorIdentity {order:0;flex-basis:auto}
+  #monitor[data-workspace][data-phase=ready] #job #printerLinks {margin-left:0}
+}
+#monitor[data-three] #job[data-active=false] {padding-block:10px}
+#monitor[data-three] #jobPanel.workspace-column,#monitor[data-three] #printerTools.workspace-column {gap:9px}
+#monitor[data-three] .service-panel[open] summary {padding-block:8px}
+#monitor[data-three] .service-panel[open] .tool-body {padding-block:6px}
+@media(min-width:1170px) and (max-height:850px) {
+  #monitor[data-three] #manualPanel .jog-pad {width:135px}
+  #monitor[data-three] #readingsPanel .readout {min-height:30px}
+}
+#workspaceEditor .setting-toggle:has(#adaptiveLayout) {display:flex;gap:8px;align-items:center;margin-bottom:12px}
+#adaptiveLayout {width:auto;accent-color:var(--blue)}
+#readingDock {min-width:0;align-self:start}
+#monitor[data-three] {position:relative;overflow-x:clip}
+#jobStrip {grid-column:1/-1;grid-row:1;order:-20;min-width:0}
+#quickFiles {order:10;display:flex;flex-direction:column;min-height:90px;max-height:290px;background:var(--panel);border:1px solid var(--line);border-radius:var(--curve)}
+#quickFiles header {display:flex;align-items:center;cursor:pointer;flex-wrap:wrap;gap:4px;padding:9px 12px}
+#quickFiles button:not(.file-card) {display:flex;align-items:center;gap:7px;border:none;background:transparent;color:var(--text)}
+#quickFiles button:hover {color:var(--blue)}
+#quickFiles header strong {display:flex;align-items:center;gap:8px;min-width:0;margin-right:auto;overflow-wrap:anywhere}
+#quickFiles header .muted {margin-right:4px}
+#quickFiles header button,#monitor[data-workspace] .panel-fold {width:24px;height:24px;display:inline-grid;place-items:center;padding:0;border:0;background:none;color:var(--muted);flex:none}
+#monitor[data-workspace] :is(.panel-fold,.workspace-toggle):hover,#quickFiles header button:hover {color:var(--blue)}
+.panel-fold {display:none}
+#monitor[data-workspace] #materials h2 {display:flex;align-items:center;gap:8px;cursor:pointer}
+#monitor[data-workspace] #materialsTitle {margin-right:auto}
+#monitor[data-workspace] #materials[data-folded] #slots,#quickFiles[data-folded] :is(#quickGrid,#quickView) {display:none}
+#monitor[data-workspace] #jobPanel #quickFiles[data-folded] {flex:none;min-height:0}
+#monitor[data-workspace] #materials .panel-fold svg {width:16px;height:16px;stroke:currentColor;stroke-width:1.8;fill:none}
+#monitor[data-workspace] #manualPanel[data-printing] .workspace-toggle {display:none}
+#monitor[data-workspace] .panel-title .workspace-toggle {order:4;flex:none;align-self:center;min-width:24px;padding:0;background:transparent;border:0}
+:root[data-monitor-layout="camera"] #monitor summary.panel-title:has(.workspace-toggle)::before {margin-left:2px}
+#monitor[data-workspace] :is(#printerDetails,#readingsPanel,#files-section,.service-panel,#manualPanel) .workspace-toggle {margin-left:auto}
+#monitor[data-workspace] .service-panel small:not(:empty) + .workspace-toggle,
+#monitor[data-workspace] #manualPanel .manual-summary ~ .workspace-toggle {margin-left:0}
+#monitor[data-workspace] #manualPanel .manual-summary {margin-left:auto}
+#monitor[data-workspace] #readingsPanel[open] .workspace-toggle {position:absolute;right:calc(var(--inset) + 16px)}
+#monitor[data-workspace] #readingsPanel[open] .connection-footer {right:calc(var(--inset) + 48px)}
+@container(max-width:420px) {
+  #monitor[data-workspace] #readingsPanel:has(#readingsRange:not([hidden])) .connection-meta {display:none}
+}
+#monitor[data-workspace] #camera:not([data-folded]) #cameraFold {right:18px;top:18px;width:36px;height:36px;padding:0;display:grid;place-items:center}
+#monitor[data-workspace] #camera .jobs-camera-tools {right:54px;flex-direction:row-reverse}
+#monitor[data-workspace] #camera[data-folded] .jobs-camera-tools {top:0}
+#monitor[data-workspace] #camera[data-folded] #cameraExpand {visibility:visible}
+#quickGrid,#fileDock #files {scrollbar-width:thin;scrollbar-color:var(--muted) transparent}
+#quickFiles .files {overflow:auto;min-height:0;overscroll-behavior:contain;align-content:start;grid-auto-rows:max-content}
+#monitor[data-focus] #quickFiles {display:none}
+#monitor .split {position:absolute;z-index:5;touch-action:none;cursor:col-resize;opacity:0}
+#monitor .split:focus-visible {opacity:1;outline:1px solid var(--blue)}
+@media(min-width:821px) {
+  #monitor[data-three] #jobStrip.workspace-column #job[data-active=true] {
+    grid-template-columns:clamp(110px,var(--model,19%),26%) minmax(0,1fr) minmax(0,1fr) clamp(220px,var(--device,29%),36%);
+    gap:5px 14px;padding:12px 16px;min-height:clamp(0px,var(--job-height,0px),40vh);
+  }
+  #monitor[data-three] #jobStrip #job[data-active=true]:not(:has(#jobImage:not([hidden]))) {grid-template-columns:0 minmax(0,1fr) minmax(0,1fr) clamp(220px,var(--device,29%),36%)}
+  #monitor[data-three] #jobStrip #job[data-active=true] .jobs-model {grid-area:1/1/6/2;background:none;border:none;min-height:124px}
+  #monitor[data-three] #jobStrip #job[data-active=true] .jobs-file {grid-area:1/2/2/4;font-size:1.16em}
+  #monitor[data-three] #jobStrip #job[data-active=true] .jobs-percent {grid-area:2/2;font-size:2em}
+  #monitor[data-three] #jobStrip #job[data-active=true] #remaining {grid-area:2/3}
+  #monitor[data-three] #jobStrip.workspace-column #job[data-active=true] progress {grid-area:3/2/4/4}
+  #monitor[data-three] #jobStrip #job[data-active=true] #layers {grid-area:4/2}
+  #monitor[data-three] #jobStrip #job[data-active=true] #finishTime {grid-area:4/3}
+  #monitor[data-three] #jobStrip #job[data-active=true] #elapsed {grid-area:5/2}
+  #monitor[data-three] #jobStrip #job[data-active=true] #filament {grid-area:5/3}
+  #monitor[data-three] #jobStrip #job[data-active=true] .jobs-printer-heading {grid-area:1/4/3/5}
+  #monitor[data-three] #jobStrip #job[data-active=true] #jobActions {grid-area:3/4/6/5;margin:0}
+  #monitor[data-three] #jobStrip #job[data-active=true] #monitorIssue {grid-row:auto}
+}
+@media(min-width:1170px) {
+  :root[data-monitor-layout="camera"] #monitor[data-workspace][data-three]:not([data-focus]) {
+    --first:clamp(300px,var(--left,34%),calc(100% - 750px));
+    grid-template-columns:var(--first) minmax(0,1fr) clamp(408px,var(--right,32%),calc(100% - var(--first) - 342px));
+    grid-template-rows:auto minmax(0,1fr);height:var(--available,85vh)
+  }
+  #monitor[data-three]:not([data-focus]) :is(#printerTools,#readingDock,#jobPanel).workspace-column {
+    display:flex;flex-direction:column;position:static;height:100%;min-height:0;max-height:none;overflow:auto
+  }
+  #monitor[data-three] .workspace-column > * {flex:none}
+  #monitor[data-three]:not([data-focus]) #jobPanel #quickFiles:not([data-folded]) {flex:1;max-height:none}
+  #monitor[data-three]:not([data-focus]) #jobPanel #camera:not([data-folded]):has(#cameraImage:not([hidden])) {height:var(--camera,auto);min-height:106px;max-height:calc(var(--camera-limit,48vh) + 16px)}
+  #monitor[data-three]:not([data-focus]) #jobPanel #camera:not([data-folded]) .jobs-media-frame {height:100%}
+  #monitor[data-three]:not([data-focus]) #jobPanel #camera:not([data-folded]) #cameraImage {height:100%;max-height:var(--camera-limit,48vh)}
+  #monitor[data-three]:not([data-focus]) #readingDock #readingsPanel .reading-detail .chart {height:var(--chart-height,120px)}
+}
+@media(min-width:821px) and (max-width:1169px) {
+  :root[data-monitor-layout="camera"] #monitor[data-workspace][data-three]:not([data-focus]) {
+    grid-template-columns:clamp(360px,var(--left,52%),calc(100% - 410px)) minmax(0,1fr)
+  }
+  #monitor[data-three]:not([data-focus]) #readingDock {grid-column:1;grid-row:3}
+  #monitor[data-three]:not([data-focus]) #printerTools {grid-column:2;grid-row:2/4}
+}
+#monitor[data-workspace] #serviceDeck .heaters {grid-template-columns:minmax(0,1fr) max(53%,210px);align-items:start}
+#monitor[data-workspace] #serviceDeck .heaters > strong {display:flex;align-items:center;gap:4px;min-height:32px}
+#monitor[data-workspace] #serviceDeck .heaters > strong::before {flex:none}
+#monitor[data-workspace] #serviceDeck .heaters strong small {margin:0;color:var(--reading-color);font-weight:600}
+#serviceDeck .heaters canvas {width:0;min-width:0;flex:1;margin-left:auto;max-width:64px;height:12px;color:var(--reading-color)}
+#monitor[data-workspace] #serviceDeck .heaters :is(#bedTempInput,#heatTarget) {width:67px;padding-left:2px;padding-right:24px}
+#monitor[data-workspace] #serviceDeck .heaters button {padding-inline:3px}
+@container(max-width:390px) {
+  #monitor[data-workspace] #serviceDeck .heaters {grid-template-columns:minmax(0,1fr) 188px;gap:5px}
+  #monitor[data-workspace] #serviceDeck .heaters > strong::before {display:none}
+}
+@container(max-width:320px) {
+  #monitor[data-workspace] #serviceDeck .heaters {grid-template-columns:minmax(0,1fr)}
+}
 </style>
 </head>
 <body>
@@ -1686,7 +1869,7 @@ SOFTWARE.
           <div class="jobs-media-frame">
             <img data-stream alt="" hidden><span class="muted" role="status" hidden></span>
             <div class="jobs-camera-tools">
-              <button type="button" data-camera aria-label="{{t:Enlarge camera}}" title="{{t:Enlarge camera}}" hidden>
+              <button type="button" data-camera aria-label="{{t:Enlarge camera view}}" title="{{t:Enlarge camera view}}" hidden>
 ''' + CAMERA_EXPAND_ICON + r'''
               </button>
               <button type="button" data-snapshot aria-label="{{t:Save snapshot}}" title="{{t:Save snapshot}}" hidden>
@@ -1726,6 +1909,8 @@ SOFTWARE.
   <dialog class="settings" id="workspaceEditor" aria-labelledby="workspaceTitle">
     <div class="workspace-head"><h2 id="workspaceTitle">{{t:Customize monitor}}</h2><span id="workspacePrinter"></span></div>
     <div class="workspace-content">
+      <label class="setting-toggle"><input type="checkbox" id="adaptiveLayout">{{t:Adaptive layout}}</label>
+      <p class="caption" id="adaptiveHint" hidden>{{t:Columns adjust to the window width. Turn this off to arrange blocks manually.}}</p>
       <div class="workspace-split"><output id="leftShare"></output><input type="range" min="32" max="68" step="1" id="workspaceWidth" aria-label="{{t:Column width}}"><output id="rightShare"></output></div>
       <div id="workspaceLists"><div id="workspaceLeft"></div><div id="workspaceRight"></div><span id="workspaceDivider" aria-hidden="true"></span></div>
       <p class="caption">{{t:Print controls and alerts stay visible.}}</p>
@@ -1751,7 +1936,7 @@ SOFTWARE.
             <button id="cameraReconnect" type="button" data-icon="refresh">{{t:Reconnect camera}}</button>
           </div>
           <div class="jobs-camera-tools">
-            <button id="cameraExpand" type="button" aria-label="{{t:Enlarge camera}}" title="{{t:Enlarge camera}}">''' + CAMERA_EXPAND_ICON + r'''</button>
+            <button id="cameraExpand" type="button" aria-label="{{t:Enlarge camera view}}" title="{{t:Enlarge camera view}}">''' + CAMERA_EXPAND_ICON + r'''</button>
             <button id="cameraSnapshot" type="button" data-icon="camera" aria-label="{{t:Save snapshot}}" title="{{t:Save snapshot}}" hidden></button>
           </div>
         </div>
@@ -1814,6 +1999,7 @@ SOFTWARE.
       </summary>
       <div class="row file-controls">
         <input id="search" type="search" placeholder="{{t:Search files}}" aria-label="{{t:Search files}}">
+        <button id="fileView" type="button" hidden></button>
         <span class="muted" id="fileCount" role="status"></span>
         <button id="refresh" type="button" data-icon="refresh">{{t:Refresh}}</button>
         <button id="uploadFile" type="button" hidden>{{t:Upload file…}}</button>
@@ -1864,14 +2050,12 @@ SOFTWARE.
                   <button data-jog="x-" aria-label="{{t:Move X negative}}"><span>X−</span></button>
                   <button data-jog="x+" aria-label="{{t:Move X positive}}"><span>X+</span></button>
                   <button data-jog="y-" aria-label="{{t:Move Y negative}}"><span>Y−</span></button>
-                  <svg class="jog-nozzle" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3h8v6h-8zM9 9h14v9H9zM11 18l3 6h4l3-6m-5 6v4M6 11v5m20-5v5"/></svg>
                 </div>
               </div>
               <div class="z-row" role="group" aria-labelledby="zPart">
                 <div class="axis-heading"><strong id="zPart">Z</strong><small id="zPosition"></small></div>
                 <div class="motion-buttons">
                   <button data-z-step="1" aria-label="{{t:Move up}}"><span class="mc-icon mc-up" aria-hidden="true"></span>{{t:Up}}</button>
-                  <svg class="z-plate" viewBox="0 0 64 40" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 11h36l10 14H4zM4 25v4h56v-4M19 16h26m-31 5h36M24 11l-4 14m20-14 4 14"/></svg>
                   <button data-z-step="-1" aria-label="{{t:Move down}}"><span class="mc-icon mc-up" aria-hidden="true"></span>{{t:Down}}</button>
                 </div>
               </div>
@@ -1948,7 +2132,7 @@ SOFTWARE.
       <p class="muted" id="historyStatus" role="status">{{t:Print history is recorded while OrcaSlicer is open.}}</p>
       <div class="history-controls">
         <select id="historyPrinter" aria-label="{{t:Printer}}"><option value="">{{t:All printers}}</option></select>
-        <input type="search" id="historySearch" placeholder="{{t:Find a file}}" aria-label="{{t:Find a history entry}}">
+        <input type="search" id="historySearch" placeholder="{{t:Find a file}}" aria-label="{{t:Search history}}">
         <div id="historyControlsMore">
           <select id="historyPeriod" aria-label="{{t:Period}}">
             <option value="all">{{t:All time}}</option><option value="7">{{t:7 days}}</option>
@@ -2063,6 +2247,7 @@ SOFTWARE.
             </div>
             <p id="displayPlacementHint" class="caption" role="status" hidden></p>
           </div>
+          <label class="setting-toggle" for="followProfile">{{t:Follow the printer selected in Prepare}}<input type="checkbox" id="followProfile"></label>
           <div class="monitor-chart-settings">
             <label class="setting-toggle" for="displayMonitorChart">{{t:Temperatures}}<input type="checkbox" id="displayMonitorChart"></label>
             <div id="displayChartOptions" role="group" aria-labelledby="chartOptionsTitle">
@@ -2204,7 +2389,7 @@ const chartLineKeys = ['nozzle','nozzleTarget','bed','bedTarget'];
 const defaults = {
   monitorLayout:'classic', theme:'orca', cardSize:'medium', previews:true,
   monitorChart:true, chartLayout:'shared', chartRange:30, chartLines:chartLineKeys,
-  fleetWaitForRemoval:true
+  followProfile:true, fleetWaitForRemoval:true
 };
 function readDisplaySettings() {
   let saved;
@@ -2223,6 +2408,7 @@ function normalizeDisplay(saved) {
     chartLayout:saved.chartLayout === 'separate' ? 'separate' : 'shared',
     chartRange:[5,15,30].includes(saved.chartRange) ? saved.chartRange : defaults.chartRange,
     chartLines:chartLines.length ? chartLines : chartLineKeys,
+    followProfile:saved.followProfile !== false,
     fleetWaitForRemoval:saved.fleetWaitForRemoval !== false
   };
 }
@@ -2279,7 +2465,7 @@ async function postLocal(route, url = endpoint('/' + route), payload, timeout = 
 }
 // A failed TCP probe alone is not evidence of a bad CheckCode.
 function monitorFailure(error, host) {
-  if (display.monitorLayout !== 'camera' || !error.message?.startsWith('TCP connection failed. For Creator 5')) return error;
+  if (!error.message?.startsWith('TCP connection failed. For Creator 5')) return error;
   const printer = fleetPrinters.find(p=>host ? p.host === host : p.current);
   const model = (!host && lastJobData?.info?.model) || printer?.name || '';
   const creator = /\bcreator\s*5\b/i.test(model);
@@ -2416,6 +2602,10 @@ function updateLight(light) {
   quick.setAttribute('aria-pressed',String(lightState === true));
 }
 let bedDialogHost = '', bedDialogSerial = '';
+function showBedReading(unavailable = false) {
+  const temperature = value => !unavailable && Number.isFinite(value) ? celsius(value) : '—';
+  el('bedTempCurrent').textContent = t("Bed") + ': ' + temperature(lastBedActual) + ' / ' + temperature(lastBedTarget);
+}
 function openBedDialog(inline = false) {
   const age = typeof readingAge === 'function' ? readingAge(lastObservation) : null;
   if (!lastBedControl || !statusAvailable || (age != null && age > maxReadingAge)) return;
@@ -2423,9 +2613,7 @@ function openBedDialog(inline = false) {
   bedDialogHost = current?.host || '';
   bedDialogSerial = lastStatusSerial;
   el('bedTempPrinter').textContent = currentPrinterIdentity();
-  const actual = Number.isFinite(lastBedActual) ? celsius(lastBedActual) : '—';
-  const target = Number.isFinite(lastBedTarget) ? celsius(lastBedTarget) : '—';
-  el('bedTempCurrent').textContent = t("Bed") + ': ' + actual + ' / ' + target;
+  showBedReading();
   const maxTemp = lastBedControl.maxTemp, minTemp = lastBedControl.minTemp || 30;
   const input = el('bedTempInput');
   input.min = String(minTemp);
@@ -2444,11 +2632,13 @@ function openBedDialog(inline = false) {
   input.disabled = !lastBedControl.canHeat;
   el('applyBedTemp').disabled = !lastBedControl.canHeat;
   el('bedTempOff').disabled = !lastBedControl.canOff;
-  el('bedTempStatus').textContent = lastBedControl.canHeat ? ''
-    : lastBedControl.reason === 'error' ? t("Clear the printer error before heating the bed.")
+  el('bedTempStatus').textContent = lastBedControl.canHeat ? '' : bedHeatReason();
+  if (!inline) el('bedTempDialog').showModal();
+}
+function bedHeatReason() {
+  return lastBedControl.reason === 'error' ? t("Clear the printer error before heating the bed.")
     : (lastBedControl.reason === 'no_http' || lastBedControl.reason === 'conflict') ? t("Check the printer status before heating the bed.")
     : t("Printer must be idle to change the bed temperature.");
-  if (!inline) el('bedTempDialog').showModal();
 }
 async function submitBedTemperature(value) {
   if (bedPending) return;
@@ -2465,11 +2655,7 @@ async function submitBedTemperature(value) {
     return;
   }
   if (value === 0 ? !lastBedControl.canOff : !lastBedControl.canHeat) {
-    el('bedTempStatus').textContent = lastBedControl.reason === 'error'
-      ? t("Clear the printer error before heating the bed.")
-      : (lastBedControl.reason === 'no_http' || lastBedControl.reason === 'conflict')
-        ? t("Check the printer status before heating the bed.")
-        : t("Printer must be idle to change the bed temperature.");
+    el('bedTempStatus').textContent = bedHeatReason();
     return;
   }
   const maxTemp = lastBedControl?.maxTemp ?? 100;
@@ -2562,7 +2748,43 @@ setInterval(updateAge,1000);
 const separateTab = location.pathname === '/flashforge/';
 const explicitPrinter = new URL(location.href).searchParams.get('printer');
 // Keep every request on the same device, even if a different tab reorders the fleet.
-const selectedPrinter = explicitPrinter || (separateTab && document.querySelector('meta[name="default-printer"]').content);
+// Select once per document. A settings change must never redirect an in-flight command.
+const monitorContext = JSON.parse(document.querySelector('meta[name="monitor-context"]').content);
+function resolveMonitor(hosts, profile, follow, manual, previous) {
+  if (manual) return manual;
+  if (follow && hosts.includes(profile)) return profile;
+  return hosts.includes(previous) ? previous : hosts[0] || '';
+}
+function initialMonitor() {
+  const {hosts, destination} = monitorContext;
+  if (!hosts || location.pathname === '/setup/')
+    return explicitPrinter || (separateTab && document.querySelector('meta[name="default-printer"]').content);
+  let previous;
+  try { previous = localStorage.getItem('ff-last-monitor'); } catch {}
+  if (separateTab && !destination && display.followProfile && !explicitPrinter)
+    return document.querySelector('meta[name="default-printer"]').content;
+  const target = resolveMonitor(hosts,destination,display.followProfile,explicitPrinter,previous);
+  // A matching Device URL is already pinned and keeps its native-page and camera keys.
+  return !explicitPrinter && location.pathname === '/' + target + '/' ? '' : target;
+}
+const selectedPrinter = initialMonitor();
+let observedProfile = monitorContext.profile;
+function followDestination(data) {
+  const key = data.profile?.key;
+  if (!key || !observedProfile || !display.followProfile) {
+    if (key) observedProfile = key;
+    return false;
+  }
+  if (key === observedProfile) return false;
+  if (fileUploadBusy || data.transfer === 'sending' || manualPending || document.querySelector('dialog[open]')) return false;
+  observedProfile = key;
+  const host = data.profile.host;
+  if (!data.printers.some(p=>p.host === host && !p.current)) return false;
+  const url = printerPage(host);
+  url.searchParams.delete('reprint');
+  location.replace(url);
+  return true;
+}
 const setupTab = location.pathname === '/setup/';
 const nativePage = el('nativePage');
 function endpoint(path) {
@@ -2572,7 +2794,8 @@ function endpoint(path) {
 }
 function printerPage(host) {
   const url = new URL(location.href);
-  if (url.pathname === '/' + host + '/') url.searchParams.delete('printer');
+  if (url.pathname === '/' + host + '/' && display.followProfile &&
+      (monitorContext.destination === host || monitorContext.hosts?.length === 1)) url.searchParams.delete('printer');
   else url.searchParams.set('printer',host);
   return url;
 }
@@ -2597,11 +2820,11 @@ async function getJson(path) {
   return data;
 }
 
-if (!separateTab && !setupTab && !selectedPrinter) {
+if (!separateTab && !setupTab && !explicitPrinter) {
   getJson('/native').then(({url}) => {
     if (url) {
       nativePage.href = url;
-      nativePage.hidden = false;
+      nativePage.hidden = Boolean(selectedPrinter && location.pathname !== '/' + selectedPrinter + '/');
     }
   }).catch(() => {});
 }
@@ -2760,6 +2983,7 @@ function drawTemperaturePlot(canvas, series, samples, start, end, title, inline=
   ctx.strokeStyle = colors.getPropertyValue('--line').trim();
   if (title) ctx.fillText(title, left, 12);
   for (let tick = 0; tick <= steps; tick++) {
+    if (inline && height < 110 && steps > 3 && tick % 2 && tick !== steps) continue;
     const value = min + (max - min) * tick / steps;
     ctx.beginPath();
     ctx.moveTo(left, y(value));
@@ -2826,7 +3050,9 @@ chartRange.onchange = () => {
   redrawTemperatureChart();
 };
 el('chartTool').onchange = () => {
-  chartKey = el('chartTool').value;
+  const picker = el('chartTool');
+  picker.dataset.picked = '1';
+  chartKey = picker.value;
   updateLegend();
   updateTemperatureTrend();
   redrawTemperatureChart();
@@ -2946,40 +3172,45 @@ function formatPrinterIdentity(item) {
 function updateDestination(data) {
   const notice = el('deviceNotice'), profile = data.profile || {};
   const current = fleetPrinters.find(p=>p.current);
-  const recipient = fleetPrinters.find(p=>p.host === profile.host);
-  const lines = [];
+  const modern = display.monitorLayout === 'camera';
+  const mismatch = view === 'monitor' && current && profile.host !== current.host &&
+    (modern ? Boolean(profile.host) : Boolean(data.profile || fleetPrinters.length > 1));
   nativeToken = !explicitPrinter && !separateTab ? profile.token || '' : '';
   el('restorePage').hidden = el('restoreHint').hidden = !nativeToken;
   el('restorePage').disabled = data.transfer === 'sending';
-  if (view === 'monitor' && current && profile.host !== current.host && (data.profile || fleetPrinters.length > 1)) {
-    lines.push(t("Monitoring") + ' · ' + formatPrinterIdentity(current),
-      t("OrcaSlicer destination") + ' · ' + (recipient ? formatPrinterIdentity(recipient) : profile.host || t("Not confirmed")));
-  }
-  const mismatch = lines.length > 0;
+  if (modern && profile.host && current && nativePage.hasAttribute('href'))
+    nativePage.hidden = profile.host !== current.host;
+  // Keep transfer status visible on Fleet and History, outside the hidden job.
+  const inline = modern && view === 'monitor';
+  if (inline && notice.parentElement !== el('monitorIdentity')) el('monitorIdentity').append(notice);
+  if (!inline && notice.parentElement === el('monitorIdentity')) el('placementNotice').after(notice);
   notice.toggleAttribute('data-transfer',!mismatch);
-  if (data.transfer) lines.push(data.transfer === 'sending' ? t("OrcaSlicer is sending a file") : t("Monitoring resumed"));
-  if (mismatch && display.monitorLayout === 'camera') {
-    const warning = document.createElement('strong');
-    warning.textContent = t("Check the selected printer.");
-    const help = document.createElement('button');
-    help.type = 'button';
-    help.textContent = t("Check destination");
-    help.onclick = () => showInfo(t("OrcaSlicer destination"), lines.join('\n') + '\n\n' +
-      t("In Prepare, open the Wi-Fi icon beside Printer and check the address before sending."));
-    const key = JSON.stringify(lines);
+  const transfer = data.transfer ? (data.transfer === 'sending' ? t("OrcaSlicer is sending a file") : t("Monitoring resumed")) : '';
+  if (modern && mismatch) {
+    const key = JSON.stringify([profile.host,transfer]);
     if (notice.dataset.warning !== key) {
+      const help = document.createElement('button');
+      help.type = 'button';
+      help.textContent = t("OrcaSlicer destination") + ' → ' + profile.host;
+      help.title = t("Check destination");
+      help.setAttribute('aria-haspopup','dialog');
+      help.onclick = showPrinterDetails;
       notice.dataset.warning = key;
-      notice.replaceChildren(warning, ...lines.map(line => {
-        const span = document.createElement('span');
-        span.textContent = line;
-        return span;
-      }), help);
+      notice.replaceChildren(help,transfer);
     }
   } else {
     delete notice.dataset.warning;
-    notice.textContent = lines.join('   /   ');
+    const lines = [];
+    if (mismatch) {
+      const recipient = fleetPrinters.find(p=>p.host === profile.host);
+      lines.push(t("Monitoring") + ' · ' + formatPrinterIdentity(current),
+        t("OrcaSlicer destination") + ' · ' + (recipient ? formatPrinterIdentity(recipient) : profile.host || t("Not confirmed")));
+    }
+    if (transfer) lines.push(transfer);
+    const text = lines.join('   /   ');
+    if (notice.textContent !== text) notice.textContent = text;
   }
-  notice.hidden = !lines.length;
+  notice.hidden = !mismatch && !transfer;
 }
 el('restorePage').onclick = async () => {
   if (!nativeToken || !confirm(t("Restore printer page") + '?\n' + t("Return via Speed Dial → FlashForge Device Tab"))) return;
@@ -3005,7 +3236,16 @@ async function updateTools() {
     temperatures = data.temperatures;
     updateTemperatureTrend();
     if (Array.isArray(data.printers)) {
+      if (data.profile?.key && followDestination(data)) return;
       fleetPrinters = data.printers;
+      const activePrinter = fleetPrinters.find(p=>p.current);
+      if (activePrinter) {
+        try {
+          if (localStorage.getItem('ff-last-monitor') !== activePrinter.host)
+            localStorage.setItem('ff-last-monitor',activePrinter.host);
+        } catch {}
+        rememberDeviceLayout(activePrinter);
+      }
       if (display.monitorLayout === 'camera' && connectionFailure && !lastJobData) renderManual();
       syncReportedCamera(data.cameraUrl);
       destinationData = {profile:data.profile,transfer:data.transfer};
@@ -3486,6 +3726,10 @@ function followPrintCamera() {
 cameraOnPrint.onchange = () => {
   try {localStorage.setItem(onPrintKey,cameraOnPrint.checked ? '1' : '0');} catch {}
   printCameraStarted = false;
+  if (!cameraOnPrint.checked && !managedCamera && display.monitorLayout === 'camera') {
+    attemptedStream = '';
+    rememberCamera(true);
+  }
   if (cameraOnPrint.checked) {
     rememberCamera(false);
     if (!printingNow) stopCamera();
@@ -3652,6 +3896,18 @@ async function startManagedCamera() {
     }
   }
 }
+// Only start a reported stream from the selected host. Custom URLs and
+// managed streams keep their own explicit connection policy.
+let attemptedStream = '';
+function autoWatchPrinter(visible) {
+  if (!reportedCameraSource || !statusAvailable) attemptedStream = '';
+  if (!visible || !statusAvailable || display.monitorLayout !== 'camera' || managedCamera ||
+      cameraMode.value !== 'auto' || cameraOnPrint.checked || cameraSettings.open ||
+      !reportedCameraSource || directCameraSource || attemptedStream === reportedCameraSource) return;
+  try { if (localStorage.getItem(resumeKey) === '0') return; } catch {}
+  attemptedStream = directCameraSource = reportedCameraSource;
+  startDirectCamera();
+}
 function syncCameraView() {
   const shared = !el('jobs').hidden && [...jobTiles.values()].some(tile => tile.shared);
   const monitorVisible = !el('monitor').hidden && !el('camera').hasAttribute('data-omitted');
@@ -3660,6 +3916,7 @@ function syncCameraView() {
     if (cameraSettings.open) cameraSettings.close();
   }
   const visible = !document.hidden && (shared || monitorVisible);
+  autoWatchPrinter(visible && monitorVisible);
   if (visible && statusAvailable && printingNow) followPrintCamera();
   if (!visible) {
     if (cameraSession || cameraImage.hasAttribute('src')) stopCamera('', true);
@@ -3698,6 +3955,10 @@ el('cameraForm').onsubmit = event => {
     if (!automatic) localStorage.setItem(cameraStorageKey, url);
     localStorage.setItem(cameraStorageKey+'-mode', cameraMode.value);
   } catch {}
+  if (automatic) {
+    attemptedStream = url;
+    if (!cameraOnPrint.checked) rememberCamera(true);
+  }
   directCameraSource = url;
   startDirectCamera();
 };
@@ -3714,7 +3975,10 @@ cameraImage.onerror = () => {
       false, hadFrame ? 'disconnected' : 'no_frame');
   }
 };
-el('cameraStop').onclick = () => stopCamera();
+el('cameraStop').onclick = () => {
+  if (!managedCamera && cameraMode.value === 'auto') rememberCamera(false);
+  stopCamera();
+};
 if (el('cameraReconnect')) el('cameraReconnect').onclick = () => {
   if (managedCamera) { startManagedCamera(); return; }
   if (cameraMode.value === 'auto' && !reportedCameraSource) cameraSettings.showModal();
@@ -3743,21 +4007,27 @@ const originalLabels = new Map(['readouts-title','fanReading','speedReading'].ma
   const parent = id === 'readouts-title' ? el(id) : el(id).querySelector('dt');
   return [id, parent.lastChild.textContent];
 }));
-function panelKey(id,active = printingNow) {
-  const prefix = display.monitorLayout === 'camera' ? 'ff-camera-layout:' : 'ff-layout:';
+function panelKey(id,active = printingNow,three = el('monitor').hasAttribute('data-three')) {
+  const prefix = display.monitorLayout !== 'camera' ? 'ff-layout:' :
+    three ? 'ff-three-layout:' : 'ff-camera-layout:';
   const device = display.monitorLayout === 'camera' ? workspaceDevice() : explicitPrinter;
   const mode = (id === 'files-section' || id === 'readingsPanel' || id.endsWith('Detail') || id === 'cameraFold') && display.monitorLayout === 'camera' && active ? 'active:' : '';
   return prefix + (device || location.pathname) + ':' + mode + id;
 }
-function savedPanel(id) {
+function savePanel(id,open) {
+  try { localStorage.setItem(panelKey(id),open ? 'open' : 'closed'); } catch {}
+}
+function savedPanel(id,three = el('monitor').hasAttribute('data-three')) {
   try {
-    let value = localStorage.getItem(panelKey(id));
-    if (value === null && display.monitorLayout === 'camera' && workspaceDevice() && !explicitPrinter
+    let value = localStorage.getItem(panelKey(id,printingNow,three));
+    if (value === null && !three && display.monitorLayout === 'camera' && workspaceDevice() && !explicitPrinter
         && !(printingNow && ['files-section','readingsPanel','cameraFold'].includes(id)) && !(printingNow && id.endsWith('Detail')))
       value = localStorage.getItem('ff-camera-layout:' + location.pathname + ':' + id);
     if (value !== null) return value === 'open';
   } catch {}
   if (display.monitorLayout === 'camera') {
+    if (three &&
+        ['files-section','nozzleDetail','bedDetail','fanDetail','calibrationPanel','timerPanel'].includes(id)) return true;
     if (id === 'temperaturesPanel' || id === 'files-section') return false;
   }
   return panelDefaults[id];
@@ -3786,7 +4056,7 @@ for (const id of Object.keys(panelDefaults)) {
     }
     // Initial folds must not become preferences before the first status arrives.
     if (el('monitor').dataset.focus !== id && !(id === 'temperaturesPanel' && display.monitorLayout === 'camera' && !lastJobData && !node.open)) {
-      try { localStorage.setItem(panelKey(id), node.open ? 'open' : 'closed'); } catch {}
+      savePanel(id,node.open);
     }
     if (id === 'temperaturesPanel') {
       redrawTemperatureChart();
@@ -3813,6 +4083,7 @@ function applyMonitorLayout() {
   } else if (mountedLayout) {
     setFocusPanel('');
     unmountWorkspace();
+    el('placementNotice').after(el('deviceNotice'));
     panel.append(el('cameraBar'),el('camera'));
     panel.after(monitorMain);
     monitorMain.prepend(el('readingsPanel'), el('temperaturesPanel'));
@@ -3915,17 +4186,25 @@ function updateMonitorContext() {
   issue.hidden = !modern || !['error','offline'].includes(phase);
   if (!issue.hidden) {
     const message = phase === 'error' ? notice.textContent || t("Check the printer display")
+      : connectionErrorKind === 'permission' ? t("Allow access to the printer, then reload the plugin.")
       : lastObservation ? el('freshness').title : t("Readings unavailable");
     if (issue.textContent !== message) issue.textContent = message;
   }
   const printer = fleetPrinters.find(item => item.current);
   const identity = el('monitorIdentity');
-  identity.hidden = !modern || !printer;
-  if (!identity.hidden) {
-    const suffix = printer.serialSuffix || lastStatusSerial.slice(-6);
-    const label = printer.host + (suffix ? ' · SN …' + suffix : '');
-    if (identity.textContent !== label) identity.textContent = label;
-    identity.title = currentPrinterIdentity();
+  const address = el('monitorAddress');
+  identity.hidden = !modern || (!printer && el('deviceNotice').hidden);
+  address.hidden = !printer?.host;
+  if (printer && address.textContent !== printer.host) {
+    address.textContent = printer.host;
+    address.removeAttribute('data-copied');
+    address.setAttribute('aria-label',t("Copy IP address") + ' · ' + printer.host);
+  }
+  const historyButton = el('monitorHistory');
+  const title = modern && printer ? t("Print History") + ' · ' + currentPrinterName() : t("Print History");
+  if (historyButton.title !== title) {
+    historyButton.title = title;
+    historyButton.setAttribute('aria-label',title);
   }
   const clear = el('monitorClear');
   clear.hidden = !modern || !['ready','complete'].includes(phase) || !printer || printer.error
@@ -3965,7 +4244,7 @@ function inlineSeries(key) {
 function togglePlot(item, open) {
   item.open = open;
   item.cursor = null;
-  try {localStorage.setItem(panelKey(item.detail.id), open ? 'open' : 'closed');} catch {}
+  savePanel(item.detail.id,open);
   drawChart();
 }
 function createReadingPlot(key) {
@@ -4082,14 +4361,24 @@ function drawInlinePlots() {
 function drawReadingTrends() {
   const now = Date.now(), period = 5 * 60000;
   const samples = temperatures.filter(row => row.t >= now-period && row.t <= now+1000);
+  for (const heading of [nozzleHeading,bedHeading]) {
+    const canvas = heading.querySelector('canvas');
+    if (!canvas.clientWidth) continue;
+    const field = heading === nozzleHeading ? 'nozzle' : 'bed';
+    const rows = samples.filter(row=>row.t >= now-180000);
+    paintTrend(canvas,field,rows,now,180000);
+  }
   for (const {key,button} of readingPlots.values()) {
     if (button.hidden || button.getAttribute('aria-expanded') === 'true' || !button.clientWidth) continue;
     const field = inlineSeries(key)[0]?.field;
-    const canvas = button.querySelector('canvas'), ctx = canvas.getContext('2d');
+    paintTrend(button.querySelector('canvas'),field,samples,now,period);
+  }
+  function paintTrend(canvas,field,samples,now,period) {
+    const ctx = canvas.getContext('2d');
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    if (!field || connectionFailure || !samples.length || now-samples.at(-1).t > 30000) continue;
+    if (!field || connectionFailure || el('monitor').classList.contains('stale') || !samples.length || now-samples.at(-1).t > 30000) return;
     const values = samples.map(row=>row[field]).filter(Number.isFinite);
-    if (values.length < 2) continue;
+    if (values.length < 2) return;
     const low = Math.min(...values), high = Math.max(...values);
     const scale = (canvas.height-12)/Math.max(6, high-low);
     let previous;
@@ -4148,6 +4437,69 @@ function previewUrl(id) {
   return imageRequests.get(id);
 }
 
+// Slicer thumbnails often include the entire transparent build plate. Measure only
+// the visible pixels once per loaded model; the original image stays available to Classic.
+const previewImage = el('jobImage');
+const modelZoom = document.createElement('button');
+modelZoom.id = 'zoomModel';
+modelZoom.type = 'button';
+modelZoom.setAttribute('aria-haspopup','dialog');
+modelZoom.setAttribute('aria-label',t("Expand panel"));
+panelIcon(modelZoom,'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6');
+const modelViewer = document.createElement('dialog');
+modelViewer.className = 'settings';
+modelViewer.id = 'modelViewer';
+modelViewer.setAttribute('aria-labelledby','modelCaption');
+modelViewer.innerHTML = '<header><strong id="modelCaption"></strong><button type="button">&times;</button></header>';
+document.body.append(modelViewer);
+modelViewer.querySelector('button').setAttribute('aria-label',t("Close"));
+modelViewer.querySelector('button').onclick = () => modelViewer.close();
+modelViewer.onclick = event => {if (event.target === modelViewer) modelViewer.close();};
+const modelCanvas = document.createElement('canvas');
+modelZoom.onclick = event => {
+  event.stopPropagation();
+  if (previewImage.hidden || !modelCanvas.isConnected) return;
+  el('modelCaption').textContent = lastCompletedFile || jobFile;
+  modelViewer.append(modelCanvas);
+  modelViewer.showModal();
+};
+modelViewer.onclose = () => {
+  if (modelCanvas.parentNode === modelViewer) {
+    if (display.monitorLayout === 'camera' && !previewImage.hidden) modelZoom.before(modelCanvas);
+    else modelCanvas.remove();
+  }
+};
+function resetModelPreview() {
+  if (modelViewer.open) modelViewer.close();
+  modelCanvas.remove();
+  modelZoom.remove();
+}
+function fitModelPreview() {
+  if (display.monitorLayout !== 'camera' || previewImage.hidden || !previewImage.naturalWidth) return;
+  const scale = Math.min(1,1024/Math.max(previewImage.naturalWidth,previewImage.naturalHeight));
+  const w = Math.max(1,Math.round(previewImage.naturalWidth*scale));
+  const h = Math.max(1,Math.round(previewImage.naturalHeight*scale));
+  const ctx = modelCanvas.getContext('2d',{willReadFrequently:true});
+  if (!ctx) return;
+  modelCanvas.width = w;
+  modelCanvas.height = h;
+  ctx.drawImage(previewImage,0,0,w,h);
+  const pixels = ctx.getImageData(0,0,w,h).data;
+  let left=w, top=h, right=-1, bottom=-1;
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+    if (pixels[4*(y*w+x)+3] < 8) continue;
+    left=Math.min(left,x); right=Math.max(right,x);
+    top=Math.min(top,y); bottom=Math.max(bottom,y);
+  }
+  if (right < left) { previewImage.hidden=true; return; }
+  modelCanvas.width = right-left+1;
+  modelCanvas.height = bottom-top+1;
+  ctx.drawImage(previewImage,-left,-top,w,h);
+  previewImage.after(modelCanvas,modelZoom);
+}
+previewImage.addEventListener('load',fitModelPreview);
+previewImage.addEventListener('error',()=>{resetModelPreview();previewImage.hidden=true;});
+
 async function updateJobPreview() {
   const filename = lastCompletedFile || jobFile;
   const matching = files.filter(file => file.name === filename);
@@ -4155,6 +4507,7 @@ async function updateJobPreview() {
   const image = el('jobImage');
   if (key !== previewKey) {
     previewKey = key;
+    resetModelPreview();
     image.hidden = true;
   }
   if (!image.hidden) return;
@@ -4268,6 +4621,29 @@ function updateBedButton() {
       ? t("Check the printer status before heating the bed.")
       : t("Printer must be idle to change the bed temperature.");
   else button.title = t("Set bed temperature");
+  const dialog = el('bedTempDialog');
+  if (display.monitorLayout === 'classic' && dialog.open) {
+    const input = el('bedTempInput');
+    const host = fleetPrinters.find(item => item.current)?.host || '';
+    const changed = (bedDialogHost && host !== bedDialogHost) || (bedDialogSerial && lastStatusSerial !== bedDialogSerial);
+    showBedReading(stale || changed);
+    // Keep the draft across a short outage. Never reuse it for another device or range.
+    if (!bedPending && (changed || (lastBedControl && (Number(input.min) !== (lastBedControl.minTemp || 30)
+        || Number(input.max) !== lastBedControl.maxTemp)))) {
+      dialog.close();
+      return;
+    }
+    input.disabled = el('applyBedTemp').disabled = !allowed || !lastBedControl.canHeat;
+    el('bedTempOff').disabled = !allowed || !lastBedControl.canOff;
+    for (const preset of el('bedPresets').children) preset.disabled = input.disabled;
+    if (!bedPending && (input.disabled || dialog.hasAttribute('data-locked'))) {
+      let reason = '';
+      if (stale) reason = t("Readings delayed");
+      else if (input.disabled) reason = lastBedControl ? bedHeatReason() : button.title;
+      el('bedTempStatus').textContent = reason;
+      dialog.toggleAttribute('data-locked',input.disabled);
+    }
+  }
   if (display.monitorLayout === 'camera') {
     const form = el('bedTempForm');
     const device = JSON.stringify([selectedPrinter,lastStatusSerial]);
@@ -4346,16 +4722,18 @@ async function updateStatus() {
     const tools = data.tools || [];
     el('nozzleLabel').textContent = tools.length ? 'T1' : t("Nozzle");
     const picker = el('chartTool');
+    const heated = tools.filter(tool => tool.target > 0);
     if (picker.options.length !== tools.length) {
       picker.replaceChildren(...tools.map((_,i) => new Option('T'+(i+1),'t'+(i+1))));
-      if (display.monitorLayout === 'camera' && tools.filter(tool => tool.target > 0).length === 1)
-        picker.selectedIndex = tools.findIndex(tool => tool.target > 0);
-      chartKey = tools.length ? picker.value : 'nozzle';
+      delete picker.dataset.picked;
     }
+    // Follow a single heated tool until the user explicitly chooses a graph.
+    if (!picker.dataset.picked && heated.length === 1 && picker.selectedIndex !== tools.indexOf(heated[0]))
+      picker.selectedIndex = tools.indexOf(heated[0]);
+    chartKey = tools.length ? picker.value : 'nozzle';
     updateLegend();
     const temperatures = (actual, target) => [actual, target]
       .map(value => value == null ? '—' : celsius(value)).join(' / ');
-    const heated = tools.filter(tool => tool.target > 0);
     const multi = tools.length > 1;
     updateReadingsSummary(data, tools, heated);
     el('singleNozzle').hidden = multi && heated.length !== 1;
@@ -4406,6 +4784,7 @@ async function updateStatus() {
   } catch (error) {
     connection.className = 'connection disconnected';
     statusAvailable = false;
+    attemptedStream = '';
     error = monitorFailure(error);
     connectionFailure = error.message;
     connectionErrorKind = error.errorKind || '';
@@ -4430,6 +4809,7 @@ async function updateStatus() {
     if (error.status === 409) {
       updateJob({});
       files = [];
+      renderQuickFiles();
       printOptions = null;
       el('uploadFile').hidden = true;
       if (uploadFileDialog.open && !fileUploadBusy) uploadFileDialog.close();
@@ -4579,7 +4959,11 @@ function renderManual() {
   const distance = el('feedDistance');
   if (distance) distance.textContent = manual?.filamentNeedsHeat ? t("Heat nozzle to 180 °C") : t("10 mm per move");
   const timer = el('manualTimer');
-  if (el('serviceDeck')) {
+  if (el('monitor')) {
+    const offline = el('monitor').classList.contains('stale');
+    timer.disabled = offline;
+    for (const step of el('jogStep').querySelectorAll('input')) step.disabled = offline;
+    if (!el('serviceDeck')) el('heatTarget').disabled = offline || manualPending;
     const device = JSON.stringify([selectedPrinter,lastStatusSerial]);
     if (timer.dataset.device !== device) {
       timer.dataset.device = device;
@@ -4728,6 +5112,7 @@ serviceDeck.id = 'serviceDeck';
 
 const heatControls = manualBody.querySelector('.nozzle-controls');
 const classicTarget = el('heatTarget');
+classicTarget.onchange = renderManual;
 const nozzleInput = document.createElement('input');
 Object.assign(nozzleInput,{id:'heatTarget',type:'number',inputMode:'numeric',min:'180',max:'280',step:'1',required:true});
 nozzleInput.setAttribute('aria-label',t("Nozzle") + ' · ' + t("Target temperature (°C)"));
@@ -4780,7 +5165,14 @@ const nozzleHeading = document.createElement('strong');
 nozzleHeading.textContent = t("Nozzle");
 nozzleHeading.className = 'nozzle-label';
 bedHeading.className = 'bed-label';
-for (const heading of [bedHeading,nozzleHeading]) heading.append(document.createElement('small'));
+for (const heading of [bedHeading,nozzleHeading]) {
+  const trend = document.createElement('canvas');
+  trend.width = 160;
+  trend.height = 32;
+  trend.setAttribute('aria-hidden','true');
+  heading.append(trend,document.createElement('small'));
+}
+new ResizeObserver(drawReadingTrends).observe(heaters);
 const servicePanels = [];
 for (const [key,label,path] of [
   ['calibration',t("Calibration"),'M4 12h5m6 0h5M12 4v5m0 6v5M12 5a7 7 0 1 0 7 7 7 7 0 0 0-7-7'],
@@ -4797,7 +5189,7 @@ for (const [key,label,path] of [
   panel.append(title);
   panel.ontoggle = () => {
     if (display.monitorLayout !== 'camera') return;
-    try {localStorage.setItem(panelKey(panel.id),panel.open ? 'open' : 'closed');} catch {}
+    if (!panel.hasAttribute('data-wide')) savePanel(panel.id,panel.open);
     renderControlPanels();
   };
   panel.onclick = manualBody.onclick;
@@ -4895,8 +5287,6 @@ function mountControlPanels(modern) {
     restoreWorkspace();
 
   } else {
-    servicePanels[1].group.querySelector('select').disabled = false;
-    for (const step of manualBody.querySelectorAll('#jogStep input')) step.disabled = false;
     el('filamentTitle').after(heatControls);
     serviceDeck.remove();
     el('singleNozzle').append(el('nozzleDetail'));
@@ -4943,8 +5333,6 @@ function renderControlPanels() {
   const placeholder = offlineControls();
   const groups = manual?.groups || placeholder?.groups || [];
   const offline = el('monitor').classList.contains('stale');
-  timer.disabled = offline;
-  for (const step of el('jogStep').querySelectorAll('input')) step.disabled = offline;
   if (offline) {
     for (const button of manualButtons) button.disabled = true;
     el('manualHomeNotice').textContent = t("Waiting for printer…");
@@ -4974,7 +5362,7 @@ function renderControlPanels() {
     meta.textContent = match && feedback ? feedback : summary;
   }
   if (/^(heat|timer|level|shaper)/.test(key)) message.textContent = '';
-  manualSection.hidden = heaters.hidden && !groups.some(group =>
+  manualSection.hidden = !(printingNow && el('monitor').hasAttribute('data-three')) && heaters.hidden && !groups.some(group =>
     group === 'motion' || group === 'filament' || (group === 'clear' && manual?.errorCode));
   drawInlinePlots();
 }
@@ -4989,10 +5377,46 @@ function panelIcon(button,path) {
   button.replaceChildren(svg);
 }
 const workspaceButtons = new Map();
+const expandPath = 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6';
+function foldPanel(panel,folded,button=panel.querySelector('.panel-fold')) {
+  panel.toggleAttribute('data-folded',folded);
+  button.setAttribute('aria-expanded',String(!folded));
+  panelIcon(button,folded ? 'M5 9l7 7 7-7' : 'M5 15l7-7 7 7');
+}
+function restoreFold(panel) {
+  foldPanel(panel,savedPanel(panel.id)===false);
+}
+function addFold(panel,content,label) {
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='panel-fold';
+  button.setAttribute('aria-controls',content.id);
+  button.setAttribute('aria-label',label);
+  const header=panel.firstElementChild;
+  header.append(button);
+  header.addEventListener('click',event=>{
+    if (event.composedPath().some(node=>node instanceof HTMLButtonElement && node!==button)) return;
+    if (!el('monitor').hasAttribute('data-workspace')) return;
+    const folded=button.getAttribute('aria-expanded')==='true';
+    if (panel.hasAttribute('data-wide')) setFocusPanel('');
+    foldPanel(panel,folded);
+    savePanel(panel.id,!folded);
+    scheduleFit();
+  });
+  foldPanel(panel,false);
+}
 function setFocusPanel(id) {
   const root = el('monitor');
   const previous = root.dataset.focus;
-  if (previous && previous !== id) el(previous).open = savedPanel(previous);
+  if (previous && previous !== id) {
+    const panel = el(previous);
+    if (panel) {
+      panel.removeAttribute('data-wide');
+      if (panel instanceof HTMLDetailsElement) panel.open = savedPanel(previous);
+      else restoreFold(panel);
+    }
+  }
+  if (id) el(id).setAttribute('data-wide','');
   if (previous === 'files-section' && monitorMain.dataset.temporary && previous !== id) {
     monitorMain.setAttribute('data-omitted','');
     delete monitorMain.dataset.temporary;
@@ -5003,11 +5427,12 @@ function setFocusPanel(id) {
     button.setAttribute('aria-pressed',String(key === id));
     button.title = key === id ? t("Restore layout") + ' (Esc)' : t("Expand panel");
     button.setAttribute('aria-label',button.title);
-    panelIcon(button,key === id ? 'M9 3v6H3m12-6v6h6M3 15h6v6m6 0v-6h6' : 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6');
+    panelIcon(button,key === id ? 'M9 3v6H3m12-6v6h6M3 15h6v6m6 0v-6h6' : expandPath);
   }
 }
-for (const id of ['readingsPanel','files-section']) {
-  const panel = el(id), button = document.createElement('button');
+for (const panel of [el('readingsPanel'),el('files-section'),manualSection,el('materials'),el('printerDetails'),
+    ...servicePanels.map(item=>item.panel)]) {
+  const id = panel.id, button = document.createElement('button');
   button.type = 'button';
   button.className = 'workspace-toggle';
   button.title = t("Expand panel");
@@ -5017,7 +5442,8 @@ for (const id of ['readingsPanel','files-section']) {
     event.stopPropagation();
     if (el('monitor').dataset.focus === id) setFocusPanel('');
     else {
-      panel.open = true;
+      if (panel instanceof HTMLDetailsElement) panel.open = true;
+      else foldPanel(panel,false);
       setFocusPanel(id);
       panel.scrollIntoView({block:'nearest'});
     }
@@ -5025,7 +5451,7 @@ for (const id of ['readingsPanel','files-section']) {
   panel.addEventListener('toggle',()=>{
     if (!panel.open && el('monitor').dataset.focus === id) setFocusPanel('');
   });
-  panel.querySelector('summary .foldable-title').after(button);
+  panel.querySelector('.panel-title').append(button);
   workspaceButtons.set(id,button);
 }
 document.addEventListener('keydown',event=>{
@@ -5037,20 +5463,275 @@ cameraFold.type = 'button';
 cameraFold.setAttribute('aria-controls','cameraImage');
 cameraFold.title = t("Camera");
 el('camera').append(cameraFold);
-function foldStream(folded) {
-  el('camera').toggleAttribute('data-folded',folded);
-  panelIcon(cameraFold,folded ? 'M5 9l7 7 7-7' : 'M5 15l7-7 7 7');
-  cameraFold.setAttribute('aria-expanded',String(!folded));
-}
 cameraFold.onclick = () => {
   const folded = !el('camera').hasAttribute('data-folded');
-  foldStream(folded);
-  try {localStorage.setItem(panelKey('cameraFold'),folded ? 'closed' : 'open');} catch {}
+  foldPanel(el('camera'),folded,cameraFold);
+  savePanel('cameraFold',!folded);
 };
 const editor = el('workspaceEditor');
 const editorButton = el('editWorkspace');
 panelIcon(editorButton,'M3 4h18v16H3zM13 4v16M3 10h10m0 4h8');
 const workspaceColumns = [el('jobPanel'),sidebar];
+const readingDock = document.createElement('div');
+readingDock.id = 'readingDock';
+readingDock.className = 'workspace-column';
+readingDock.hidden = true;
+sidebar.before(readingDock);
+const jobStrip = document.createElement('div');
+jobStrip.id = 'jobStrip';
+jobStrip.className = 'workspace-column';
+el('jobPanel').before(jobStrip);
+const quickFiles = document.createElement('section');
+quickFiles.id = 'quickFiles';
+quickFiles.innerHTML = '<header><span class="muted"></span><button type="button"></button></header><div class="files" id="quickGrid" role="group" tabindex="0"></div>';
+quickFiles.lastChild.setAttribute('aria-label',t("Stored files"));
+const quickView = quickFiles.querySelector('button');
+quickView.id='quickView';
+quickView.onclick = ()=>fileView.click();
+const jobFiles = document.createElement('button');
+jobFiles.id = 'jobFiles';
+jobFiles.type = 'button';
+jobFiles.hidden = true;
+jobFiles.setAttribute('aria-controls','fileDock');
+jobFiles.setAttribute('aria-haspopup','dialog');
+jobFiles.title=t("Expand panel")+' · '+t("Printer Files");
+jobFiles.setAttribute('aria-label',jobFiles.title);
+panelIcon(jobFiles,expandPath);
+const filesHeading=document.createElement('strong');
+filesHeading.append(el('files-title').querySelector('svg').cloneNode(true),t("Printer Files"));
+quickFiles.firstChild.prepend(filesHeading);
+quickFiles.firstChild.append(jobFiles);
+addFold(quickFiles,quickFiles.lastChild,t("Printer Files"));
+addFold(el('materials'),el('slots'),t("Materials"));
+jobFiles.onclick = () => showFleetFiles();
+const fileDock = document.createElement('dialog');
+fileDock.id = 'fileDock';
+fileDock.setAttribute('aria-labelledby','catalogTitle catalogPrinter');
+fileDock.innerHTML = '<div class="catalog-head"><strong id="catalogTitle"></strong><span id="catalogPrinter"></span><button type="button" id="closeCatalog">&times;</button></div>';
+el('monitor').append(fileDock);
+el('catalogTitle').textContent = t("Printer Files");
+el('closeCatalog').setAttribute('aria-label',t("Close"));
+el('closeCatalog').onclick = () => fileDock.close();
+const outsideCatalog = e => {
+  const b = fileDock.getBoundingClientRect();
+  return e.target === fileDock && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom);
+};
+let backdropDown = false;
+fileDock.onpointerdown = e => {backdropDown = outsideCatalog(e);};
+fileDock.onclick = e => {if (backdropDown && outsideCatalog(e)) fileDock.close(); backdropDown = false;};
+const catalogBody = document.createElement('div'), catalogFoot = document.createElement('div');
+catalogBody.id = 'catalogBody';
+catalogFoot.className = 'catalog-foot';
+function dockCatalog(active) {
+  const panel = el('files-section');
+  if (active && !catalogBody.parentNode) {
+    catalogBody.append(...[...panel.children].filter(n=>n.tagName !== 'SUMMARY'));
+    panel.append(catalogBody);
+    catalogFoot.append(el('fileSelection'),el('printSelected'));
+    catalogBody.append(catalogFoot);
+  } else if (!active && catalogBody.parentNode) {
+    fileDock.close();
+    el('uploadFile').after(el('printSelected'));
+    el('filePrintStatus').before(el('fileSelection'));
+    catalogFoot.remove();
+    catalogBody.replaceWith(...catalogBody.children);
+  }
+}
+const jobTitle = el('job-title'), originalJobTitle = [...jobTitle.childNodes];
+function placePrinterPicker(inCard) {
+  const picker = el('devicePicker'), single = el('singlePrinterName');
+  if (inCard && !jobTitle.contains(picker)) {
+    jobTitle.replaceChildren(single,picker);
+    jobTitle.setAttribute('aria-label',currentPrinterName());
+  } else if (!inCard && jobTitle.contains(picker)) {
+    el('notificationsButton').before(single,picker);
+    jobTitle.replaceChildren(...originalJobTitle);
+    jobTitle.removeAttribute('aria-label');
+  }
+}
+const printerLinks = document.createElement('span'), infoButton = document.createElement('button');
+printerLinks.id = 'printerLinks';
+printerLinks.hidden = true;
+el('devicePicker').after(printerLinks);
+const addressButton = el('monitorAddress');
+let copiedTimer;
+addressButton.onclick = async () => {
+  const host = addressButton.textContent;
+  try {
+    await navigator.clipboard.writeText(host);
+    if (host !== addressButton.textContent) return;
+    addressButton.setAttribute('data-copied','');
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(()=>addressButton.removeAttribute('data-copied'),1500);
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(addressButton);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  }
+};
+infoButton.type = 'button';
+infoButton.className = 'printer-info';
+infoButton.setAttribute('aria-haspopup','dialog');
+infoButton.title = t("Printer details");
+infoButton.setAttribute('aria-label',infoButton.title);
+panelIcon(infoButton,'M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20M12 11v6 M12 7v1');
+printerLinks.append(infoButton);
+infoButton.onclick = showPrinterDetails;
+function showPrinterDetails() {
+  const lines = [...el('printerDetails').querySelectorAll('dt')]
+    .filter(dt=>!dt.parentNode.hidden && dt.nextElementSibling.textContent.trim())
+    .map(dt=>dt.textContent.trim()+' · '+dt.nextElementSibling.textContent.trim());
+  if (el('printerSensors').textContent) lines.push(el('printerSensors').textContent);
+  if (!statusAvailable) lines.unshift(t("Disconnected"));
+  const host = destinationData?.profile?.host;
+  const recipient = host && fleetPrinters.find(p=>p.host === host);
+  const details = [t("Monitoring") + ' · ' + currentPrinterIdentity(),
+    t("OrcaSlicer destination") + ' · ' + (recipient ? formatPrinterIdentity(recipient) : host || t("Not confirmed"))];
+  if (!host || !recipient?.current)
+    details.push(t("In Prepare, open the Wi-Fi icon beside Printer and check the address before sending."));
+  showInfo(t("Printer details"),[...details,'',...lines].join('\n'));
+}
+function useAdaptiveLayout() {
+  try { return localStorage.getItem('ff-three:'+workspaceDevice()) !== '0'; } catch {return true;}
+}
+// Splitters occupy existing gaps only. Store fractions, never viewport pixels.
+const monitorGrid = el('monitor');
+const splits = [];
+let ratios = {}, splitKey;
+function configureSplits(active) {
+  splitKey = 'ff-splits:1:'+workspaceDevice();
+  ratios = {};
+  try { ratios = JSON.parse(localStorage.getItem(splitKey)) || {}; } catch {}
+  for (const split of splits) {
+    split.node.hidden = true;
+    split.set(active ? ratios[split.name] : null);
+  }
+}
+function splitter(name,label,reverse=false) {
+  const node = document.createElement('div');
+  const vertical = name==='camera' || name==='job-height';
+  const unit = name==='job-height' ? 'vh' : '%';
+  node.className='split';
+  node.tabIndex=0;
+  node.hidden=true;
+  node.setAttribute('role','separator');
+  node.setAttribute('aria-label',label);
+  node.setAttribute('aria-orientation',vertical?'horizontal':'vertical');
+  if (vertical) node.style.cursor='row-resize';
+  monitorGrid.append(node);
+  const sign = reverse ? -1 : 1;
+  const split={node,name,set(value) {
+    monitorGrid.style.setProperty('--'+name,Number.isFinite(value) ? value+unit : '');
+  }};
+  splits.push(split);
+  function save(value) {
+    if (value==null) delete ratios[name];
+    else ratios[name]=value;
+    split.set(value);
+    try {localStorage.setItem(splitKey,JSON.stringify(ratios));} catch {}
+  }
+  const clamp = value=>Math.max(split.min,Math.min(split.max,value));
+  let drag;
+  node.onpointerdown=e=>{
+    if (e.button!==0 || !e.isPrimary) return;
+    e.preventDefault();
+    node.setPointerCapture(e.pointerId);
+    drag={start:vertical?e.clientY:e.clientX,value:split.value,key:splitKey};
+  };
+  node.onpointermove=e=>{
+    if (!drag || drag.key!==splitKey) return;
+    const delta=(vertical?e.clientY:e.clientX)-drag.start;
+    drag.next=clamp(drag.value+sign*100*delta/split.size);
+    split.set(drag.next);
+  };
+  node.onpointerup=()=>{if (drag?.next!=null && drag.key===splitKey) save(drag.next);drag=null;};
+  node.onlostpointercapture=()=>{if(drag) split.set(ratios[name]);drag=null;};
+  node.ondblclick=()=>save(null);
+  node.onkeydown=e=>{
+    const keys=vertical?['ArrowUp','ArrowDown']:['ArrowLeft','ArrowRight'];
+    if (e.key==='Home') save(null);
+    else if (keys.includes(e.key)) save(clamp(split.value+(keys.indexOf(e.key)?2:-2)*sign));
+    else return;
+    e.preventDefault();
+  };
+  return (root,box,size,min,max)=>{
+    node.hidden=!box?.height || !box.width || min>=max;
+    if (node.hidden) return;
+    const value=100*(vertical?box.height:box.width)/size;
+    Object.assign(split,{size,value,min:100*min/size,max:100*max/size});
+    node.setAttribute('aria-valuenow',Math.round(value));
+    node.setAttribute('aria-valuemin',Math.round(split.min));
+    node.setAttribute('aria-valuemax',Math.round(split.max));
+    Object.assign(node.style,{
+      left:(vertical?box.left:(reverse?box.left-10:box.right))-root.left+'px',
+      top:(vertical?box.bottom:box.top)-root.top+'px',
+      width:(vertical?box.width:10)+'px',height:(vertical?9:box.height)+'px'
+    });
+  };
+}
+const leftSplit=splitter('left',t("Camera")), rightSplit=splitter('right',t("Manual control"),true);
+const modelSplit=splitter('model',t("Print job")), deviceSplit=splitter('device',t("Printer"),true);
+const cameraSplit=splitter('camera',t("Camera"));
+const jobHeightSplit=splitter('job-height',t("Print job"));
+function fitMonitor(root) {
+  const bounds=root.getBoundingClientRect();
+  const wide=innerWidth>=1170 && !root.dataset.focus && bounds.width;
+  root.style.setProperty('--available',Math.max(590,innerHeight-bounds.top-scrollY-14)+'px');
+  const left=el('jobPanel').getBoundingClientRect(), right=sidebar.getBoundingClientRect();
+  const width=bounds.width;
+  const pair=!wide && !root.dataset.focus && width;
+  leftSplit(bounds,(wide || pair) && left,width,wide?300:360,wide?width-right.width-342:width-410);
+  rightSplit(bounds,wide && right,width,408,width-left.width-342);
+  const job=el('job'), active=width && innerWidth>=821 && job.dataset.active==='true';
+  const content=job.clientWidth-32;
+  modelSplit(bounds,active && job.querySelector('.jobs-model').getBoundingClientRect(),content,110,content*.26);
+  deviceSplit(bounds,active && job.querySelector('.jobs-printer-heading').getBoundingClientRect(),content,220,content*.36);
+  jobHeightSplit(bounds,active && !root.dataset.focus && job.getBoundingClientRect(),innerHeight,124,innerHeight*.4);
+  const foldedFiles=quickFiles.hasAttribute('data-folded');
+  const cameraMax=left.height-(foldedFiles?65:129)-el('materials').offsetHeight;
+  if (wide) {
+    root.style.setProperty('--camera-limit',Math.max(110,cameraMax-16)+'px');
+    const charts=[...readingDock.querySelectorAll('.reading-detail .chart')].filter(c=>c.offsetHeight);
+    if (charts.length) {
+      const extra=readingDock.clientHeight-el('readingsPanel').offsetHeight;
+      const height=Math.max(72,charts[0].offsetHeight+Math.floor(extra/charts.length));
+      root.style.setProperty('--chart-height',height+'px');
+    }
+  }
+  cameraSplit(bounds,wide && !foldedFiles && el('cameraImage').offsetHeight && !el('camera').hasAttribute('data-folded') && el('camera').getBoundingClientRect(),left.height,106,cameraMax);
+}
+function setDock(active) {
+  el('monitor').toggleAttribute('data-three',active);
+  readingDock.hidden = jobFiles.hidden = !active;
+  dockCatalog(active);
+  if (active) {
+    readingDock.append(el('readingsPanel'));
+    el('jobPanel').append(quickFiles);
+  } else {
+    if (quickFiles.isConnected) replaceCatalogCards(quickFiles.lastChild,[],false);
+    quickFiles.remove();
+    if (jobStrip.contains(el('job'))) el('jobPanel').prepend(el('job'));
+  }
+  jobStrip.hidden = !active;
+  configureSplits(active);
+  printerLinks.hidden = !active;
+  if (active) printerLinks.prepend(infoButton);
+  else if (el('monitor').hasAttribute('data-workspace')) jobTools.prepend(infoButton);
+  if (active) {
+    nativePage.setAttribute('aria-label',t("Printer page"));
+    nativePage.title = t("Printer page");
+    el('monitorIdentity').after(printerLinks);
+    printerLinks.append(nativePage);
+    fileDock.append(monitorMain);
+    el('printerDetails').removeAttribute('data-block');
+    sidebar.append(el('printerDetails'));
+  } else {
+    el('notificationsButton').before(printerLinks);
+    nativePage.removeAttribute('title');nativePage.removeAttribute('aria-label');
+  }
+  queueMicrotask(()=>{updateFileView();renderQuickFiles();scheduleFit();});
+}
 const workspaceLists = [el('workspaceLeft'),el('workspaceRight')];
 const blocks = {
   job:[t("Print job"),[el('job')]],
@@ -5066,6 +5747,31 @@ const blocks = {
 };
 function defaultWorkspace() {
   return {columns:[['job','camera','files'],['manual','readings','materials','calibration','timer','native','details']],width:62,hidden:[]};
+}
+// Only carry layout across addresses after the printer itself reported its serial.
+function rememberDeviceLayout(printer) {
+  if (!printer.device || fleetPrinters.some(p=>p!==printer && p.device===printer.device)) return;
+  try {
+    const key = 'ff-last-address:' + printer.device;
+    const old = localStorage.getItem(key), host = printer.host;
+    if (old === host) return;
+    if (old && !fleetPrinters.some(p=>p.host===old) && localStorage.getItem('ff-address-device:'+old) === printer.device) {
+      const pairs = [['ff-workspace:1:'+encodeURIComponent(old),'ff-workspace:1:'+encodeURIComponent(host)]];
+      for (const prefix of ['ff-three:','ff-files-view:']) pairs.push([prefix+old,prefix+host]);
+      for (const k of Object.keys(localStorage)) {
+        for (const prefix of ['ff-camera-layout:','ff-three-layout:']) {
+          if (k.startsWith(prefix+old+':')) pairs.push([k,prefix+host+k.slice(prefix.length+old.length)]);
+        }
+      }
+      for (const [source,target] of pairs) {
+        const value = localStorage.getItem(source);
+        if (value !== null && localStorage.getItem(target) === null) localStorage.setItem(target,value);
+      }
+      workspaceHost = null;
+    }
+    localStorage.setItem('ff-address-device:'+host,printer.device);
+    localStorage.setItem(key,host);
+  } catch {}
 }
 function workspaceDevice() {
   return selectedPrinter || fleetPrinters.find(printer=>printer.current)?.host || '';
@@ -5091,6 +5797,7 @@ function readWorkspace() {
 }
 let workspaceHost = null, draft = null, dragging = null;
 function mountWorkspace() {
+  fitModelPreview();
   el('monitor').setAttribute('data-workspace','');
   workspaceColumns.forEach(node=>node.classList.add('workspace-column'));
   el('jobPanel').removeAttribute('aria-labelledby');
@@ -5106,11 +5813,14 @@ function syncWorkspace() {
   if (host === workspaceHost) return;
   if (editor.open) editor.close();
   workspaceHost = host;
-  const layout = readWorkspace();
+  const three = useAdaptiveLayout();
+  setDock(three);
+  const layout = three ? {columns:[['job','camera','materials'],['manual','calibration','timer']],width:52,hidden:[]} : readWorkspace();
+  if (three) for (const node of [monitorMain,nativePage,el('printerDetails'),el('readingsPanel')]) node.removeAttribute('data-omitted');
   root.style.setProperty('--left-share',layout.width+'%');
   layout.columns.forEach((col,i)=>{
-    const parent = workspaceColumns[i];
     for (const id of col) for (const node of blocks[id][1]) {
+      const parent = three && id === 'job' ? jobStrip : workspaceColumns[i];
       node.dataset.block = id;
       node.toggleAttribute('data-omitted',layout.hidden.includes(id));
       if (node.parentNode !== parent) parent.append(node);
@@ -5118,6 +5828,7 @@ function syncWorkspace() {
     // CSS order also works when the camera is streaming, without restarting its image.
     col.forEach((id,index)=>blocks[id][1].forEach(node=>node.style.setProperty('--block-order',index+i*20)));
   });
+  placePrinterPicker(!layout.hidden.includes('job'));
   // Let one column occupy the full width when the other has been emptied.
   const empty = layout.columns.map(col=>col.every(id=>layout.hidden.includes(id) && id !== 'job'));
   workspaceColumns.forEach((column,i)=>column.toggleAttribute('data-empty',empty[i]));
@@ -5129,6 +5840,10 @@ function syncWorkspace() {
   }
 }
 function unmountWorkspace() {
+  resetModelPreview();
+  placePrinterPicker(false);
+  setDock(false);
+  printerLinks.prepend(infoButton);
   workspaceHost = null;
   if (editor.open) editor.close();
   editorButton.hidden = true;
@@ -5263,7 +5978,14 @@ divider.onpointermove = event=>{
   const box = el('workspaceLists').getBoundingClientRect();
   updateSplit(100*(event.clientX-box.left)/box.width);
 };
+el('adaptiveLayout').onchange = () => {
+  const adaptive = el('adaptiveLayout').checked;
+  el('adaptiveHint').hidden = !adaptive;
+  el('workspaceLists').hidden = editor.querySelector('.workspace-split').hidden = adaptive;
+};
 function startDraft(reset) {
+  el('adaptiveLayout').checked = reset || useAdaptiveLayout();
+  el('adaptiveLayout').onchange();
   draft = reset ? defaultWorkspace() : readWorkspace();
   draft.device = workspaceDevice();
   draft.active = printingNow;
@@ -5271,7 +5993,7 @@ function startDraft(reset) {
   draft.folds = {};
   for (const [id,[,,fold]] of Object.entries(blocks)) if (fold) {
     draft.folds[id] = reset ? ['files','timer','calibration','details'].includes(id) :
-      !(savedPanel(fold) ?? (id === 'camera'));
+      !(savedPanel(fold,false) ?? (id === 'camera'));
   }
   draft.reset = reset;
   el('workspaceError').hidden = true;
@@ -5291,18 +6013,23 @@ el('workspaceSave').onclick = ()=>{
   if (!draft || draft.device !== workspaceDevice() || draft.active !== printingNow) return editor.close();
   const {columns,width,hidden,folds} = draft;
   try {
-    localStorage.setItem(workspaceKey(),JSON.stringify({columns,width,hidden}));
-    for (const [id,collapsed] of Object.entries(folds)) {
-      const key = panelKey(blocks[id][2]);
-      localStorage.setItem(key,collapsed?'closed':'open');
+    const three = el('adaptiveLayout').checked;
+    if (!three) {
+      localStorage.setItem(workspaceKey(),JSON.stringify({columns,width,hidden}));
+      for (const [id,collapsed] of Object.entries(folds)) {
+        const key = panelKey(blocks[id][2],printingNow,false);
+        localStorage.setItem(key,collapsed?'closed':'open');
+      }
+      if (draft.reset) for (const {detail} of readingPlots.values()) {
+        for (const active of [false,true]) localStorage.setItem(panelKey(detail.id,active,false),'closed');
+      }
+      if (draft.reset) for (const id of ['cameraFold','readingsPanel','files-section','quickFiles','materials']) {
+        const other = panelKey(id,!printingNow,false);
+        localStorage.setItem(other,id==='files-section'?'closed':'open');
+      }
     }
-    if (draft.reset) for (const {detail} of readingPlots.values()) {
-      for (const active of [false,true]) localStorage.setItem(panelKey(detail.id,active),'closed');
-    }
-    if (draft.reset) for (const id of ['cameraFold','readingsPanel','files-section']) {
-      const other = panelKey(id,!printingNow);
-      localStorage.setItem(other,id==='files-section'?'closed':'open');
-    }
+    if (draft.reset) localStorage.removeItem(splitKey);
+    localStorage.setItem('ff-three:'+draft.device,three?'1':'0');
   } catch {
     el('workspaceError').textContent = t("Could not save the settings.");
     el('workspaceError').hidden = false;
@@ -5318,7 +6045,9 @@ el('workspaceSave').onclick = ()=>{
 
 function restoreWorkspace() {
   setFocusPanel('');
-  foldStream(savedPanel('cameraFold') === false);
+  foldPanel(el('camera'),savedPanel('cameraFold') === false,cameraFold);
+  restoreFold(quickFiles);
+  restoreFold(el('materials'));
   for (const id of ['readingsPanel','files-section']) el(id).open = savedPanel(id);
   for (const item of readingPlots.values()) item.open = Boolean(savedPanel(item.detail.id));
 }
@@ -5676,19 +6405,112 @@ async function loadPreviews(entries, version) {
 }
 
 const fileGrid = el('files');
+const fileView = el('fileView');
+function updateFileView(toggle = false) {
+  const modern = display.monitorLayout === 'camera';
+  const key = 'ff-files-view:' + workspaceDevice();
+  let list = el('monitor').hasAttribute('data-three');
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved !== null) list = saved === 'list';
+  } catch {}
+  if (toggle) {
+    list = !fileGrid.hasAttribute('data-list');
+    try {localStorage.setItem(key,list ? 'list' : 'grid');} catch {}
+  }
+  fileGrid.tabIndex = modern ? 0 : -1;
+  fileView.hidden = !modern;
+  fileGrid.toggleAttribute('data-list',modern && list);
+  fileView.title = list ? t("Grid view") : t("List view");
+  fileView.setAttribute('aria-label',fileView.title);
+  panelIcon(fileView,list ? 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'
+    : 'M3 5h2m3 0h13M3 12h2m3 0h13M3 19h2m3 0h13');
+  quickFiles.lastChild.toggleAttribute('data-list',list);
+  quickView.title=fileView.title;
+  quickView.setAttribute('aria-label',fileView.title);
+  quickView.innerHTML=fileView.innerHTML;
+}
+// The two scrollable views share cached previews. Only request visible thumbnails,
+// with at most two reads at a time even during fast scrolling.
+const previewQueue = new Set();
+const previewLimit = 2;
+let previewReads = 0;
+async function drainPreviews() {
+  while (previewQueue.size) {
+    const [node] = previewQueue;
+    previewQueue.delete(node);
+    if (!node.isConnected || !node.offsetWidth) continue;
+    previewReads++;
+    try {
+      const url = await previewUrl(node.dataset.previewId);
+      if (!url || !node.isConnected) continue;
+      const image = new Image();
+      image.alt = '';
+      image.src = url;
+      node.replaceChildren(image);
+      visiblePreviews.unobserve(node);
+    } finally { previewReads--; }
+  }
+}
+const visiblePreviews = new IntersectionObserver(entries=>{
+  for (const {target,isIntersecting} of entries) {
+    if (isIntersecting) previewQueue.add(target);
+    else previewQueue.delete(target);
+  }
+  while (previewReads < previewLimit && previewQueue.size) drainPreviews();
+});
+function replaceCatalogCards(grid,entries,lazy) {
+  for (const node of grid.querySelectorAll('[data-preview-id]')) {
+    visiblePreviews.unobserve(node);
+    previewQueue.delete(node);
+  }
+  grid.replaceChildren(...entries.map(entry=>entry.card));
+  if (lazy && display.previews) for (const {file,preview} of entries) {
+    preview.dataset.previewId=file.id;
+    visiblePreviews.observe(preview);
+  }
+}
+function renderQuickFiles() {
+  if (!quickFiles.isConnected) return;
+  quickFiles.querySelector('header span').textContent=files.length ? fileCountLabel(files.length) : t("No files");
+  const entries=files.map(file=>{
+    const {card,preview}=fileCard(file);
+    if (card.onclick) card.onclick=()=>{
+      el('search').value='';
+      showFleetFiles();
+      renderFiles(catalogPageSize(),file);
+      selectCatalogFile(file);
+      fileGrid.children[files.indexOf(file)]?.scrollIntoView({block:'nearest'});
+    };
+    return {card,preview,file};
+  });
+  replaceCatalogCards(quickFiles.lastChild,entries,true);
+}
+fileView.onclick = () => {
+  const grid = fileDock.open ? fileGrid : quickFiles.lastChild;
+  const top = grid.getBoundingClientRect().top;
+  const index = [...grid.children].findIndex(card=>card.getBoundingClientRect().bottom>top);
+  updateFileView(true);
+  renderFiles();
+  if (quickFiles.isConnected && grid.children[index])
+    grid.scrollTop+=grid.children[index].getBoundingClientRect().top-top;
+  scheduleFit();
+};
+updateFileView();
 function catalogPageSize() {
+  if (el('monitor').hasAttribute('data-three')) return Math.max(1,files.length);
   if (!fileGrid.clientWidth) return pageSize;
   const columns = getComputedStyle(fileGrid).gridTemplateColumns.split(' ').length;
   const cardWidth = fileGrid.clientWidth / Math.max(1,columns);
-  const rowHeight = 62 + (display.previews ? cardWidth / 1.65 : 0);
-  if (display.monitorLayout === 'camera' && fileGrid.style.getPropertyValue('--list-height')) {
+  const rowHeight = fileGrid.hasAttribute('data-list') ? 42 : 62 + (display.previews ? cardWidth / 1.65 : 0);
+  if (display.monitorLayout === 'camera' && (fileDock.open || fileGrid.style.getPropertyValue('--list-height'))) {
     return columns * Math.max(1,Math.ceil(fileGrid.clientHeight / rowHeight));
   }
   const rows = Math.max(1,Math.min(6,Math.floor((innerHeight - 250) / rowHeight)));
   return columns * rows;
 }
 
-function renderFiles(nextPageSize = catalogPageSize()) {
+function renderFiles(nextPageSize = catalogPageSize(), focusFile = null) {
   const version = ++renderVersion;
   const query = el('search').value.trim().toLocaleLowerCase();
   const matching = files.filter(file => file.name.toLocaleLowerCase().includes(query));
@@ -5699,6 +6521,7 @@ function renderFiles(nextPageSize = catalogPageSize()) {
     page = Math.floor(anchor / nextPageSize);
     pageSize = nextPageSize;
   }
+  if (focusFile) page=Math.floor(matching.indexOf(focusFile)/pageSize);
   const pageCount = Math.ceil(matching.length / pageSize);
   page = Math.max(0, Math.min(page, pageCount - 1));
   el('fileCount').textContent = matching.length ? fileCountLabel(matching.length) : query ? t("No matching files") : t("No files");
@@ -5712,13 +6535,14 @@ function renderFiles(nextPageSize = catalogPageSize()) {
   const modern = display.monitorLayout === 'camera';
   const anchor = modern && fileGrid.contains(document.activeElement) ? document.activeElement.dataset.fileId : null;
   const scroll = fileGrid.scrollTop;
-  fileGrid.replaceChildren(...entries.map(entry => entry.card));
+  const continuous = el('monitor').hasAttribute('data-three');
+  replaceCatalogCards(fileGrid,entries,continuous);
   if (modern) {
     fileGrid.scrollTop = scroll;
     if (anchor) entries.find(entry=>entry.card.dataset.fileId === anchor)?.card.focus({preventScroll:true});
   }
   selectCatalogFile(entries.find(entry => entry.file.id === selectedCatalogFile?.id)?.file || null);
-  if (display.previews) loadPreviews(entries, version);
+  if (display.previews && !continuous) loadPreviews(entries, version);
 }
 
 function resizeCatalog() {
@@ -5728,16 +6552,19 @@ function resizeCatalog() {
 // Measure from a common top, excluding the list itself to prevent resize feedback.
 function fitCatalog() {
   const root = el('monitor');
+  if (root.dataset.focus && el(root.dataset.focus)?.hidden) setFocusPanel('');
   if (display.monitorLayout !== 'camera' || !matchMedia('(min-width:821px)').matches) {
+    for (const {node} of splits) node.hidden=true;
     fileGrid.style.removeProperty('--list-height');
     return;
   }
+  if (root.hasAttribute('data-three')) { fileGrid.style.removeProperty('--list-height'); fitMonitor(root); return; }
   if (!fileGrid.clientWidth) return;
   const top = root.getBoundingClientRect().top + scrollY;
-  const available = Math.max(240,innerHeight - top - 12);
+  const available = Math.max(240,innerHeight - top - (root.hasAttribute('data-three') ? 22 : 12));
   const column = monitorMain.parentElement;
   const other = column === sidebar ? el('jobPanel') : sidebar;
-  const target = root.dataset.focus ? available : Math.max(available,Math.min(other.offsetHeight,available + 260));
+  const target = root.dataset.focus || root.hasAttribute('data-three') ? available : Math.max(available,Math.min(other.offsetHeight,available + 260));
   const fixed = (root.dataset.focus ? el('files-section').getBoundingClientRect().bottom - root.getBoundingClientRect().top
     : column.offsetHeight) - fileGrid.offsetHeight;
   const height = Math.max(display.previews ? 196 : 96,Math.floor(target - fixed)) + 'px';
@@ -5749,7 +6576,7 @@ function scheduleFit() {
   fitFrame = requestAnimationFrame(fitCatalog);
 }
 const workspaceResize = new ResizeObserver(scheduleFit);
-for (const node of [sidebar,el('jobPanel'),el('readingsPanel'),el('files-section'),el('pager'),el('camera'),el('job')])
+for (const node of [monitorGrid,readingDock,el('job').querySelector('.jobs-model'),el('job').querySelector('.jobs-printer-heading'),sidebar,el('jobPanel'),el('readingsPanel'),el('files-section'),el('pager'),el('camera'),el('job')])
   workspaceResize.observe(node);
 window.addEventListener('resize',scheduleFit);
 new ResizeObserver(resizeCatalog).observe(fileGrid);
@@ -5777,10 +6604,12 @@ async function refreshFiles() {
     for (const promise of imageRequests.values()) promise.then(url => { if (url) URL.revokeObjectURL(url); });
     imageRequests.clear();
     previewKey = '';
+    resetModelPreview();
     el('jobImage').hidden = true;
     page = 0;
     updateJobPreview();
     renderFiles();
+    renderQuickFiles();
   } catch {
     el('fileCount').textContent = t("Could not load the file list");
     el('filesSummary').textContent = t("Could not load files");
@@ -5883,7 +6712,7 @@ el('uploadFileForm').onsubmit = async event => {
   }
 };
 el('refresh').onclick = refreshFiles;
-el('search').oninput = () => { page = 0; renderFiles(); };
+el('search').oninput = () => { page = 0; fileGrid.scrollTop = 0; renderFiles(); };
 el('pageJump').onsubmit = event => {
   event.preventDefault();
   const input = el('pageNumber');
@@ -6022,6 +6851,14 @@ function jobPage(item, {reprint, hash = 'monitor'} = {}) {
 
 function showFleetFiles() {
   const section = el('files-section');
+  if (el('monitor').hasAttribute('data-three')) {
+    section.open = true;
+    el('catalogPrinter').textContent = currentPrinterIdentity();
+    if (!fileDock.open) fileDock.showModal();
+    el('search').focus({preventScroll:true});
+    resizeCatalog();
+    return;
+  }
   if (monitorMain.hasAttribute('data-omitted')) {
     monitorMain.removeAttribute('data-omitted');
     setFocusPanel('files-section');
@@ -6132,7 +6969,16 @@ function updateSharedJobCamera() {
 }
 
 function startJobCamera(tile, item) {
-  const enabled = fleetCameras && (fleetCameraScope === 'all' || item.printing);
+  let enabled = fleetCameras && (fleetCameraScope === 'all' || item.printing);
+  if (enabled && !item.managedCamera && display.monitorLayout === 'camera') {
+    const key = item.current ? cameraStorageKey : 'flashforge-device-tab-camera-/' + item.host + '/';
+    try {
+      if (cameraPreference(key).mode === 'auto') {
+        enabled = localStorage.getItem(key+'-on-print') === '1' ? item.printing :
+          localStorage.getItem(key+'-resume') !== '0';
+      }
+    } catch {}
+  }
   const source = enabled && !item.error ? jobCameraSource(item) : '';
   if (tile.source !== source) {
     stopJobCamera(tile);
@@ -6554,7 +7400,9 @@ function applyView() {
   el('history').hidden = !showHistory;
   if (showHistory) el('history').open = true;
   for (const id of ['monitor','printerTools','files-section']) el(id).hidden = !showMonitor;
+
   el('editWorkspace').hidden = !showMonitor || display.monitorLayout !== 'camera';
+  if (!showMonitor && el('fileDock').open) fileDock.close();
   if (showFleet) renderJobs();
   else stopJobCameras();
   syncCameraView();
@@ -6578,7 +7426,8 @@ function applyView() {
   }
   picker.hidden = !showMonitor || fleetPrinters.length < 2;
   el('singlePrinterName').textContent = showMonitor && fleetPrinters.length === 1 && current
-    ? current.name || current.host : '';
+    ? current.name || current.host : showMonitor && display.monitorLayout === 'camera' && picker.hidden ? lastJobData?.info?.model || selectedPrinter || t("Printer") : '';
+  if (display.monitorLayout === 'camera' && jobTitle.contains(picker)) jobTitle.setAttribute('aria-label',currentPrinterName());
 }
 function replaceViewAddress() {
   const url = new URL(location.href);
@@ -7151,6 +8000,7 @@ function fillDisplay(prefs,cameras) {
   updateChartSettings();
   for (const choice of chartChoices) choice.checked = prefs.chartLines.includes(choice.dataset.chartChoice);
   el('settingsForm').elements.namedItem('displayFleetCameras').value = cameras;
+  el('followProfile').checked = prefs.followProfile !== false;
   el('displayFleetWaitForRemoval').checked = prefs.fleetWaitForRemoval;
 }
 function updateChartSettings() {
@@ -7328,6 +8178,7 @@ async function saveSettings(wizardHost = '') {
       chartLayout:el('displayChartLayout').value,
       chartRange:draftRange,
       chartLines:chartLines.length ? chartLines : display.chartLines,
+      followProfile:el('followProfile').checked,
       fleetWaitForRemoval:el('displayFleetWaitForRemoval').checked
     };
     if (JSON.stringify(next) !== JSON.stringify(display)) {
@@ -7371,9 +8222,7 @@ async function saveSettings(wizardHost = '') {
       // Discard all outstanding requests, previews and dialog state together.
       document.body.inert = true;
       location.reload();
-    } else if (!separateTab && !explicitPrinter && !printers.some(p => location.pathname === '/' + p.host + '/')) {
-      location.replace(printerPage(data.endpoint));
-    } else if (selectedPrinter && !printers.some(p => p.host === selectedPrinter)) {
+    } else if (!printers.some(p => p.host === (selectedPrinter || location.pathname.split('/')[1]))) {
       location.replace(printerPage(data.endpoint));
     } else await updateStatus();
   } catch (error) {
@@ -9393,6 +10242,7 @@ class PrinterMonitor:
         self.consecutive_failures = 0
         self.base_poll_interval = POLL_INTERVAL
         self.permission_denied = False
+        self.permission_retry_at = 0
         self.poll_worker = None
         self.state_lock = threading.Lock()
         self.manual_release_marker = None
@@ -9608,7 +10458,8 @@ class PrinterMonitor:
             self.history.save(int(time.time()))
 
     def sample(self, now):
-        if self.permission_denied:
+        # A grant can arrive after the initial socket request. Retry once, then wait for diagnostics.
+        if self.permission_denied and time.monotonic() < self.permission_retry_at:
             return
         probe_camera = time.monotonic() >= self.next_camera_probe
         status = None
@@ -9652,6 +10503,8 @@ class PrinterMonitor:
             changed = self.history.connection_lost(now)
             with self.state_lock:
                 self.latest = None
+                if denied:
+                    self.permission_retry_at = float("inf") if self.permission_denied else time.monotonic() + 10
                 self.permission_denied = denied
                 self.error = message
                 self.error_kind = error_kind
@@ -9667,6 +10520,7 @@ class PrinterMonitor:
         status["errorDescription"] = error_description(status.get("info", {}).get("model"),
                                                        status.get("sensors", {}).get("errorCode"))
         with self.state_lock:
+            self.permission_denied = False
             previous_latest = self.latest
         status = guard_stale_layer(status, previous_latest)
         self.history.observe(status, now)
@@ -10861,7 +11715,11 @@ class MonitorHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
+            profile = self.server.profile_info() if self.server.profile_info else {}
+            context = {"hosts": [p["host"] for p in printers], "profile": profile.get("key", ""),
+                       "destination": profile.get("host", "")}
             page = render_page(PAGE, self.server.language_for(self.headers.get("User-Agent", "")),
+                               monitorContext=escape(json.dumps(context)),
                                printer=MONITOR_TITLE, defaultPrinter=escape(configured))
             self.reply(page.encode("utf-8"), "text/html; charset=utf-8")
             return
@@ -11215,7 +12073,8 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
         if not printers:
             return monitor_url(SETUP_PAGE)
         endpoint = printer_endpoint(print_host) if print_host else printers[0]["host"]
-        return monitor_url(endpoint) if any(item["host"] == endpoint for item in printers) else None
+        # The path identifies the owning preset. The page pins each request to a configured device.
+        return monitor_url(endpoint)
 
     def setup_profile(self):
         try:
@@ -11341,7 +12200,8 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
             if is_flashforge_profile(preset):
                 host = preset.config_value("print_host") or ""
                 url = preset.config_value(DEVICE_UI_KEY) or ""
-                info = {"host": printer_endpoint(host) if host else ""}
+                info = {"host": printer_endpoint(host) if host else "",
+                        "key": hashlib.sha256(json.dumps([preset.name, host]).encode()).hexdigest()}
                 if self.active_placement == "device" and monitor_identity(url):
                     info["token"] = hashlib.sha256(json.dumps([preset.name, host, url]).encode()).hexdigest()
                 return info
@@ -11379,8 +12239,6 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
             if native and (current_view is None or self.active_placement != "device"):
                 raise ValueError("The active printer profile changed. Try again.")
             target = self.device_monitor_url(print_host) if show_monitor else None
-            if show_monitor and target is None:
-                raise ValueError("The printer address in the plugin settings does not match the active profile.")
             if (show_monitor and current_url == target
                     or not show_monitor and current_view is None):
                 if show_monitor and expected_profile is None:
@@ -12048,10 +12906,7 @@ class FlashForgeService(orca.script.ScriptPluginCapabilityBase):
             device_mode = self.active_placement == "device"
             needs_setup = self._server is not None and (
                 not configured and (not device_mode or not flashforge_profile)
-                or device_mode and (
-                    not flashforge_profile
-                    or configured and self.device_monitor_url(preset.config_value("print_host") or "") is None
-                )
+                or device_mode and not flashforge_profile
             )
             if needs_setup:
                 message = "Tab placement" if configured else "Set up your first printer"
@@ -12431,7 +13286,7 @@ CORE_MESSAGES = {
         "Zezwól na dostęp do drukarki, a następnie załaduj ponownie wtyczkę.",
         "Permita o acesso à impressora e recarregue o plug-in.",
         "Permiteți accesul la imprimantă, apoi reîncărcați pluginul.",
-        "Разрешите доступ к принтеру, затем перезагрузите плагин.",
+        "Разрешите сетевой доступ в OrcaSlicer и нажмите «Проверить подключение».",
         "Tillåt åtkomst till skrivaren och ladda sedan om plugin-programmet.",
         "อนุญาตให้เข้าถึงเครื่องพิมพ์ จากนั้นโหลดปลั๊กอินใหม่",
         "Yazıcıya erişime izin verin, ardından eklentiyi yeniden yükleyin.",
@@ -12566,22 +13421,22 @@ CORE_MESSAGES = {
         "Kalibrasyon devam ediyor", "Виконується калібрування", "Đang hiệu chỉnh", "校准正在进行中", "校準正在進行中",
     ),
     "Camera": (
-        "Càmera", "Fotoaparát", "Kamera", "Cámara", "Kamera", "Caméra", "Kamera", "Fotocamera", "カメラ", "카메라",
-        "Fotoaparatas", "Camera", "Kamera", "Câmera", "Cameră", "Камера", "Kamera", "กล้อง", "Kamera", "Камера",
-        "Máy ảnh", "相机", "相機",
+        "Càmera", "Kamera", "Kamera", "Cámara", "Kamera", "Caméra", "Kamera", "Telecamera", "カメラ", "카메라",
+        "Kamera", "Camera", "Kamera", "Câmera", "Cameră", "Камера", "Kamera", "กล้อง", "Kamera", "Камера",
+        "Camera", "摄像头", "攝影機",
     ),
     "Camera unavailable.": (
         "Càmera no disponible.", "Kamera není k dispozici.", "Kamera nicht verfügbar.", "Cámara no disponible.",
-        "Kamera ez dago erabilgarri.", "Caméra indisponible.", "A kamera nem elérhető.", "Fotocamera non disponibile.",
+        "Kamera ez dago erabilgarri.", "Caméra indisponible.", "A kamera nem elérhető.", "Telecamera non disponibile.",
         "カメラが使用できません。", "카메라를 사용할 수 없습니다.", "Kamera nepasiekiama.", "Camera niet beschikbaar.", "Kamera niedostępna.",
         "Câmera indisponível.", "Camera nu este disponibilă.", "Камера недоступна.", "Kameran är inte tillgänglig.",
-        "กล้องใช้งานไม่ได้", "Kamera kullanılamıyor.", "Камера недоступна.", "Máy ảnh không có sẵn.", "相机不可用。",
-        "相機不可用。",
+        "กล้องใช้งานไม่ได้", "Kamera kullanılamıyor.", "Камера недоступна.", "Camera không khả dụng.", "摄像头不可用。",
+        "攝影機不可用。",
     ),
     "Cameras": (
         "Càmeres", "Kamery", "Kameras", "Cámaras", "Kamerak", "Caméras", "Kamerák", "Telecamere", "カメラ", "카메라",
-        "Fotoaparatai", "Camera's", "Kamery", "Câmeras", "Camere", "Камеры", "Kameror", "กล้อง", "Kameralar", "Камери",
-        "Máy ảnh", "相机", "相機",
+        "Kameros", "Camera's", "Kamery", "Câmeras", "Camere", "Камеры", "Kameror", "กล้อง", "Kameralar", "Камери",
+        "Camera", "摄像头", "攝影機",
     ),
     "Cancel": (
         "Cancel·lar", "Zrušit", "Abbrechen", "Cancelar", "Utzi", "Annuler", "Mégse", "Annulla", "取消し", "취소", "Atšaukti",
@@ -12628,11 +13483,11 @@ CORE_MESSAGES = {
         "Đèn buồng in", "打印腔照明", "列印腔照明",
     ),
     "Check connection": (
-        "Comproveu la connexió", "Zkontrolujte připojení", "Verbindung prüfen", "Comprobar conexión",
-        "Egiaztatu konexioa", "Vérifier la connexion", "Ellenőrizze a csatlakozást", "Controllare la connessione",
-        "接続を確認してください", "연결 확인", "Patikrinkite jungtį", "Controleer de aansluiting", "Sprawdź połączenie",
-        "Verifique a conexão", "Verificați conexiunea", "Проверить подключение", "Kontrollera anslutningen",
-        "ตรวจสอบการเชื่อมต่อ", "Bağlantıyı kontrol edin", "Перевірте з'єднання", "Kiểm tra kết nối", "检查连接", "檢查連接",
+        "Comprova la connexió", "Ověřit připojení", "Verbindung prüfen", "Comprobar conexión",
+        "Egiaztatu konexioa", "Vérifier la connexion", "Kapcsolat ellenőrzése", "Verifica connessione",
+        "接続を確認", "연결 확인", "Tikrinti ryšį", "Verbinding testen", "Sprawdź połączenie",
+        "Testar conexão", "Verifică conexiunea", "Проверить связь", "Testa anslutningen",
+        "ตรวจสอบการเชื่อมต่อ", "Bağlantıyı denetle", "Перевірити зв’язок", "Kiểm tra kết nối", "检查连接", "檢查連線",
     ),
     "Check the CheckCode in the plugin settings.": (
         "Comproveu el CheckCode a la configuració del connector.", "Zkontrolujte CheckCode v nastavení pluginu.",
@@ -12990,11 +13845,11 @@ CORE_MESSAGES = {
     ),
     "Connecting camera…": (
         "S'està connectant la càmera...", "Připojování kamery…", "Kamera anschließen…", "Conectando la cámara…",
-        "Kamera konektatzen…", "Connexion de la caméra…", "Kamera csatlakoztatása…", "Collegamento della fotocamera…",
+        "Kamera konektatzen…", "Connexion de la caméra…", "Kamera csatlakoztatása…", "Connessione alla telecamera…",
         "カメラを接続中…", "카메라 연결 중…", "Prijungiama kamera…", "Camera aansluiten…", "Podłączanie kamery…",
         "Conectando câmera…", "Se conectează camera...", "Подключение камеры…", "Ansluter kamera...",
-        "กำลังเชื่อมต่อกล้อง...", "Kamera bağlanıyor…", "Підключення камери…", "Đang kết nối camera…", "连接相机...",
-        "連接相機...",
+        "กำลังเชื่อมต่อกล้อง...", "Kamera bağlanıyor…", "Підключення камери…", "Đang kết nối camera…", "连接摄像头...",
+        "連接攝影機...",
     ),
     "Connecting to the printer…": (
         "S'està connectant a la impressora...", "Připojování k tiskárně…", "Anschließen an den Drucker…",
@@ -13038,6 +13893,13 @@ CORE_MESSAGES = {
         "Conexão restaurada", "Conexiune restabilită", "Соединение восстановлено", "Anslutningen återställd",
         "คืนการเชื่อมต่อแล้ว", "Bağlantı yeniden sağlandı", "З'єднання відновлено", "Đã khôi phục kết nối", "连接已恢复",
         "連線已恢復",
+    ),
+    "Copy IP address": (
+        "Copia l’adreça IP", "Kopírovat IP adresu", "IP-Adresse kopieren", "Copiar dirección IP", "Kopiatu IP helbidea",
+        "Copier l’adresse IP", "IP-cím másolása", "Copia indirizzo IP", "IPアドレスをコピー", "IP 주소 복사",
+        "Kopijuoti IP adresą", "IP-adres kopiëren", "Kopiuj adres IP", "Copiar endereço IP", "Copiază adresa IP",
+        "Копировать IP-адрес", "Kopiera IP-adress", "คัดลอกที่อยู่ IP", "IP adresini kopyala", "Копіювати IP-адресу",
+        "Sao chép địa chỉ IP", "复制 IP 地址", "複製 IP 位址",
     ),
     "Copied": (
         "Copiat", "Zkopírováno", "Kopiert", "Copiado", "Kopiatua", "Copié", "Másolva", "Copiato", "コピーしました", "복사됨",
@@ -13087,13 +13949,13 @@ CORE_MESSAGES = {
         "Не вдалося завантажити список файлів", "Không thể tải danh sách tập tin", "无法加载文件列表", "無法載入文件列表",
     ),
     "Could not open the camera.": (
-        "No s'ha pogut obrir la càmera.", "Fotoaparát nelze otevřít.", "Die Kamera konnte nicht geöffnet werden.",
+        "No s'ha pogut obrir la càmera.", "Kameru nelze otevřít.", "Die Kamera konnte nicht geöffnet werden.",
         "No se pudo abrir la cámara.", "Ezin izan da kamera ireki.", "Impossible d'ouvrir la caméra.",
-        "Nem sikerült kinyitni a kamerát.", "Impossibile aprire la fotocamera.", "カメラを開けませんでした。", "카메라를 열 수 없습니다.",
-        "Nepavyko atidaryti fotoaparato.", "Kan de camera niet openen.", "Nie można otworzyć aparatu.",
+        "Nem sikerült kinyitni a kamerát.", "Impossibile aprire la telecamera.", "カメラを開けませんでした。", "카메라를 열 수 없습니다.",
+        "Nepavyko atidaryti kameros.", "Kan de camera niet openen.", "Nie można otworzyć aparatu.",
         "Não foi possível abrir a câmera.", "Nu s-a putut deschide camera.", "Не удалось открыть камеру.",
         "Kunde inte öppna kameran.", "ไม่สามารถเปิดกล้องได้", "Kamera açılamadı.", "Не вдалося відкрити камеру.",
-        "Không thể mở camera.", "无法打开相机。", "無法開啟相機。",
+        "Không thể mở camera.", "无法打开摄像头。", "無法開啟攝影機。",
     ),
     "Could not read printer data.": (
         "No s'han pogut llegir les dades de la impressora.", "Nelze přečíst data tiskárny.",
@@ -13214,12 +14076,12 @@ CORE_MESSAGES = {
         "Увімкніть на принтері режим лише LAN.", "Bật chế độ chỉ LAN trên máy in.", "在打印机上启用仅LAN 模式。",
         "在印表機上啟用僅LAN 模式。",
     ),
-    "Enlarge camera": (
-        "Ampliar la càmera", "Zvětšení kamery", "Kamera vergrößern", "Ampliar cámara", "Kamera handitu",
-        "Agrandir la caméra", "Kamera nagyítása", "Ingrandisci la fotocamera", "カメラを拡大する", "카메라 확대",
-        "Padidinti fotoaparatą", "Camera vergroten", "Powiększ kamerę", "Ampliar câmera", "Măriți camera",
-        "Увеличить изображение камеры", "Förstora kameran", "ขยายกล้อง", "Kamerayı büyüt", "Збільшити камеру",
-        "Phóng to máy ảnh", "放大相机", "放大相機",
+    "Enlarge camera view": (
+        "Amplia la imatge", "Zvětšit obraz", "Kamerabild vergrößern", "Ampliar imagen", "Handitu irudia",
+        "Agrandir l’image", "Kép nagyítása", "Ingrandisci immagine", "映像を拡大", "화면 확대",
+        "Padidinti vaizdą", "Camerabeeld vergroten", "Powiększ obraz", "Ampliar imagem", "Mărește imaginea",
+        "Развернуть видео", "Förstora bilden", "ขยายภาพ", "Görüntüyü büyüt", "Збільшити відео",
+        "Phóng to hình ảnh", "放大画面", "放大畫面",
     ),
     "Enter a local IPv4 address for the printer.": (
         "Introduïu una adreça IPv4 local per a la impressora.", "Zadejte místní adresu IPv4 pro tiskárnu.",
@@ -13337,19 +14199,19 @@ CORE_MESSAGES = {
         "按印表機狀態過濾",
     ),
     "Find a file": (
-        "Cerca un fitxer", "Najít soubor", "Eine Datei suchen", "Buscar un archivo", "Bilatu fitxategi bat",
-        "Rechercher un fichier", "Fájl keresése", "Trova un file", "ファイルを探す", "파일 찾기", "Raskite failą",
-        "Zoek een bestand", "Znajdź plik", "Localizar um arquivo", "Găsiți un fișier", "Найти файл", "Hitta en fil",
-        "ค้นหาไฟล์", "Bir dosya bul", "Знайдіть файл", "Tìm tập tin", "查找文件", "查找文件",
+        "Cerca un fitxer", "Najít soubor", "Datei suchen", "Buscar archivo", "Bilatu fitxategi bat",
+        "Chercher un fichier", "Fájl keresése", "Cerca file", "ファイルを探す", "파일 찾기", "Raskite failą",
+        "Zoek een bestand", "Znajdź plik", "Buscar arquivo", "Caută un fișier", "Найти файл", "Hitta en fil",
+        "ค้นหาไฟล์", "Bir dosya bul", "Знайти файл", "Tìm tệp", "查找文件", "尋找檔案",
     ),
-    "Find a history entry": (
-        "Cerca una entrada de l'historial", "Najít záznam historie", "Suchen Sie nach einem Verlaufseintrag",
-        "Buscar una entrada del historial", "Bilatu historiako sarrera bat", "Rechercher une entrée de l'historique",
-        "Előzménybejegyzés keresése", "Trova una voce della cronologia", "履歴エントリを検索する", "기록 항목 찾기",
-        "Raskite istorijos įrašą", "Zoek een geschiedenisitem", "Znajdź wpis w historii",
-        "Encontre uma entrada no histórico", "Găsiți o intrare în istoric", "Найти запись в истории",
-        "Hitta en historikpost", "ค้นหารายการประวัติ", "Bir geçmiş girişi bulun", "Знайдіть запис в історії",
-        "Tìm mục lịch sử", "查找历史条目", "查找歷史條目",
+    "Search history": (
+        "Cerca a l’historial", "Hledat v historii", "Verlauf durchsuchen",
+        "Buscar en el historial", "Bilatu historian", "Rechercher dans l’historique",
+        "Keresés az előzményekben", "Cerca nella cronologia", "履歴を検索", "기록 검색",
+        "Ieškoti istorijoje", "Zoeken in geschiedenis", "Szukaj w historii",
+        "Buscar no histórico", "Caută în istoric", "Поиск по истории",
+        "Sök i historiken", "ค้นหาในประวัติ", "Geçmişte ara", "Пошук в історії",
+        "Tìm trong lịch sử", "搜索历史记录", "搜尋歷史紀錄",
     ),
     "Find printers": (
         "Cerca impressores", "Najít tiskárny", "Drucker finden", "Buscar impresoras", "Bilatu inprimagailuak",
@@ -13613,13 +14475,13 @@ CORE_MESSAGES = {
         "Càmera en directe", "Živá kamera", "Live-Kamera", "Cámara en vivo", "Zuzeneko kamera", "Caméra en direct",
         "Élő kamera", "Telecamera live", "ライブカメラ", "라이브 카메라", "Tiesioginė kamera", "Live-camera", "Kamera na żywo",
         "Câmera ao vivo", "Cameră live", "Трансляция с камеры", "Livekamera", "กล้องถ่ายทอดสด", "Canlı kamera",
-        "Жива камера", "Máy ảnh trực tiếp", "实时摄像头", "即時攝影機",
+        "Жива камера", "Camera trực tiếp", "实时摄像头", "即時攝影機",
     ),
     "Live cameras": (
         "Càmeres en directe", "Živé kamery", "Live-Kameras", "Cámaras en vivo", "Zuzeneko kamerak", "Caméras en direct",
         "Élő kamerák", "Telecamere live", "ライブカメラ", "라이브 카메라", "Tiesioginės kameros", "Live-camera's", "Kamery na żywo",
         "Câmeras ao vivo", "Camere live", "Трансляции с камер", "Livekameror", "กล้องถ่ายทอดสด", "Canlı kameralar",
-        "Камери в реальному часі", "Camera trực tiếp", "现场摄像机", "現場攝影機",
+        "Камери в реальному часі", "Camera trực tiếp", "实时摄像头", "即時攝影機",
     ),
     "Loading…": (
         "S'està carregant...", "Načítání…", "Wird geladen…", "Cargando…", "Kargatzen…", "Chargement…", "Betöltés…",
@@ -13849,13 +14711,13 @@ CORE_MESSAGES = {
         "Sonraki sayfa", "Наступна сторінка", "Trang tiếp theo", "下一页", "下一頁",
     ),
     "No active print job": (
-        "No hi ha cap tasca d'impressió activa", "Žádná aktivní tisková úloha", "Kein aktiver Druckauftrag",
-        "Ningún trabajo de impresión activo", "Ez dago inprimatze-lanik aktiborik", "Aucun travail d'impression actif",
-        "Nincs aktív nyomtatási feladat", "Nessun lavoro di stampa attivo", "アクティブな印刷ジョブがありません", "활성 인쇄 작업이 없습니다.",
-        "Nėra aktyvios spausdinimo užduoties", "Geen actieve afdruktaak", "Brak aktywnego zadania drukowania",
-        "Nenhum trabalho de impressão ativo", "Nicio lucrare de imprimare activă", "Нет активного задания",
-        "Inget aktivt utskriftsjobb", "ไม่มีงานพิมพ์ที่ใช้งานอยู่", "Etkin yazdırma işi yok",
-        "Немає активного завдання друку", "Không có lệnh in nào đang hoạt động", "没有活动的打印作业", "沒有活動的列印作業",
+        "Cap feina activa", "Žádná aktivní úloha", "Kein aktiver Auftrag",
+        "Sin trabajos activos", "Ez dago lan aktiborik", "Aucune tâche active",
+        "Nincs aktív feladat", "Nessun lavoro attivo", "実行中のジョブなし", "진행 중인 작업 없음",
+        "Nėra aktyvių užduočių", "Geen actieve taak", "Brak aktywnego zadania",
+        "Nenhum trabalho ativo", "Nicio lucrare activă", "Нет активного задания",
+        "Inget aktivt jobb", "ไม่มีงานพิมพ์ที่กำลังดำเนินอยู่", "Etkin iş yok",
+        "Немає активного завдання", "Không có tác vụ in đang chạy", "暂无打印任务", "目前無列印工作",
     ),
     "No files": (
         "No hi ha fitxers", "Žádné soubory", "Keine Dateien", "No hay archivos", "Ez dago fitxategirik",
@@ -13945,7 +14807,7 @@ CORE_MESSAGES = {
     ),
     "Nozzle": (
         "Broquet", "Tryska", "Düse", "Boquilla", "Pita", "Buse", "Fúvóka", "Ugello", "ノズル", "노즐", "Purkštukas",
-        "Mondstuk", "Dysza", "Bico", "Duză", "Сопло", "Nozzel", "หัวฉีด", "Nozul", "Сопло", "Đầu phun", "喷嘴", "噴嘴",
+        "Mondstuk", "Dysza", "Bico", "Duză", "Сопло", "Munstycke", "หัวฉีด", "Nozul", "Сопло", "Đầu phun", "喷嘴", "噴嘴",
     ),
     "Nozzle Target": (
         "Temperatura objectiu del broquet", "Cílová teplota trysky", "Düsen-Solltemperatur",
@@ -14185,10 +15047,10 @@ CORE_MESSAGES = {
         "In", "打印", "列印",
     ),
     "Print History": (
-        "Historial d'impressió", "Historie tisku", "Druckhistorie", "Historial de impresión", "Inprimatu historia",
-        "Historique d’impression", "Nyomtatási előzmények", "Stampa cronologia", "造形履歴", "인쇄 이력",
-        "Spausdinimo istorija", "Geschiedenis afdrukken", "Historia drukowania", "Imprimir histórico",
-        "Istoricul tipăririi", "История печати", "Skriv ut historik", "ประวัติการพิมพ์", "Yazdırma Geçmişi",
+        "Historial d'impressió", "Historie tisku", "Druckhistorie", "Historial de impresión", "Inprimatze-historia",
+        "Historique d’impression", "Nyomtatási előzmények", "Cronologia di stampa", "造形履歴", "인쇄 이력",
+        "Spausdinimo istorija", "Afdrukgeschiedenis", "Historia drukowania", "Histórico de impressão",
+        "Istoricul tipăririi", "История печати", "Utskriftshistorik", "ประวัติการพิมพ์", "Yazdırma geçmişi",
         "Історія друку", "Lịch sử in", "打印历史", "列印歷史",
     ),
     "Print Speed": (
@@ -14240,7 +15102,7 @@ CORE_MESSAGES = {
     "Print job": (
         "Treball d'impressió", "Tisková úloha", "Druckauftrag", "Trabajo de impresión", "Inprimatzeko lana",
         "Travail d'impression", "Nyomtatási feladat", "Lavoro di stampa", "印刷ジョブ", "인쇄 작업", "Spausdinimo užduotis",
-        "Afdruktaak", "Zadanie drukowania", "Imprimir trabalho", "Lucrare de imprimare", "Задание печати",
+        "Afdruktaak", "Zadanie drukowania", "Trabalho de impressão", "Lucrare de imprimare", "Задание печати",
         "Utskriftsjobb", "งานพิมพ์", "Yazdırma işi", "Завдання друку", "Lệnh in", "打印作业", "列印作業",
     ),
     "Print paused": (
@@ -14311,11 +15173,11 @@ CORE_MESSAGES = {
         "เครื่องพิมพ์", "Yazıcı", "Принтер", "Máy in", "打印机", "印表機",
     ),
     "Printer Files": (
-        "Fitxers d'impressora", "Soubory tiskárny", "Druckerdateien", "Archivos de impresora",
-        "Inprimagailu-fitxategiak", "Fichiers d'imprimante", "Nyomtatófájlok", "File della stampante", "プリンターファイル",
-        "프린터 파일", "Spausdintuvo failai", "Printerbestanden", "Pliki drukarkowe", "Arquivos de impressora",
-        "Fișiere de imprimantă", "Файлы принтера", "Skrivarfiler", "ไฟล์เครื่องพิมพ์", "Yazıcı Dosyaları",
-        "Файли принтера", "Tệp máy in", "打印机文件", "印表機文件",
+        "Fitxers de la impressora", "Soubory tiskárny", "Druckerdateien", "Archivos de la impresora",
+        "Inprimagailu-fitxategiak", "Fichiers de l’imprimante", "Nyomtatófájlok", "File sulla stampante", "プリンターファイル",
+        "프린터 파일", "Spausdintuvo failai", "Printerbestanden", "Pliki drukarki", "Arquivos da impressora",
+        "Fișierele imprimantei", "Файлы принтера", "Skrivarfiler", "ไฟล์เครื่องพิมพ์", "Yazıcı dosyaları",
+        "Файли принтера", "Tệp máy in", "打印机文件", "印表機檔案",
     ),
     "Printer IPv4 address": (
         "Adreça IPv4 de la impressora", "Adresa tiskárny IPv4", "Drucker-IPv4-Adresse",
@@ -14581,12 +15443,12 @@ CORE_MESSAGES = {
         "Có thể di chuyển", "可以移动", "可以移動",
     ),
     "Reconnect camera": (
-        "Torneu a connectar la càmera", "Znovu připojte kameru", "Kamera erneut anschließen",
-        "Vuelva a conectar la cámara", "Berriro konektatu kamera", "Reconnecter la caméra",
-        "Csatlakoztassa újra a kamerát", "Ricollegare la fotocamera", "カメラを再接続します", "카메라 다시 연결",
-        "Iš naujo prijunkite kamerą", "Sluit de camera opnieuw aan", "Podłącz ponownie kamerę", "Reconecte a câmera",
-        "Reconectați camera", "Подключить камеру снова", "Återanslut kameran", "เชื่อมต่อกล้องอีกครั้ง",
-        "Kamerayı yeniden bağlayın", "Повторно підключіть камеру", "Kết nối lại camera", "重新连接相机", "重新連接相機",
+        "Reconnecta la càmera", "Znovu připojit kameru", "Kamera neu verbinden",
+        "Reconectar cámara", "Konektatu kamera berriro", "Reconnecter la caméra",
+        "Kamera újracsatlakoztatása", "Riconnetti telecamera", "カメラを再接続", "카메라 다시 연결",
+        "Vėl prijungti kamerą", "Camera opnieuw verbinden", "Połącz kamerę ponownie", "Reconectar câmera",
+        "Reconectează camera", "Переподключить камеру", "Återanslut kameran", "เชื่อมต่อกล้องอีกครั้ง",
+        "Kameraya yeniden bağlan", "Перепідключити камеру", "Kết nối lại camera", "重新连接摄像头", "重新連接攝影機",
     ),
     "Refresh": (
         "Actualitzar", "Obnovit", "Aktualisieren", "Actualizar", "Freskatu", "Actualiser", "Frissítés", "Aggiorna",
@@ -14896,7 +15758,7 @@ CORE_MESSAGES = {
         "Fixa la temperatura", "Nastavit teplotu", "Solltemperatur einstellen", "Fijar temperatura",
         "Ezarri tenperatura", "Régler la température", "Hőmérséklet beállítása", "Imposta temperatura", "目標温度を設定",
         "목표 온도 설정", "Nustatyti temperatūrą", "Temperatuur instellen", "Ustaw temperaturę", "Definir temperatura",
-        "Setează temperatura", "Установить температуру", "Ställ in temperaturen", "ตั้งอุณหภูมิเป้าหมาย",
+        "Setează temperatura", "Задать температуру", "Ställ in temperaturen", "ตั้งอุณหภูมิเป้าหมาย",
         "Sıcaklığı ayarla", "Задати температуру", "Đặt nhiệt độ", "设置目标温度", "設定目標溫度",
     ),
     "Heat": (
@@ -15098,23 +15960,23 @@ CORE_MESSAGES = {
         "Tệp không khả dụng hoặc không thể xác định được trên máy in này.", "文件不可用或无法在本打印机上识别。", "檔案無法使用或無法在本印表機上辨識。",
     ),
     "The file list changed. Refresh Printer Files.": (
-        "La llista de fitxers ha canviat. Actualitza els fitxers de la impressora.",
-        "Seznam souborů se změnil. Obnovte soubory tiskárny.",
-        "Die Dateiliste hat sich geändert. Druckerdateien aktualisieren.",
-        "La lista de archivos cambió. Actualizar archivos de impresora.",
-        "Fitxategien zerrenda aldatu da. Freskatu inprimagailuaren fitxategiak.",
-        "La liste des fichiers a changé. Actualiser les fichiers de l'imprimante.",
-        "A fájllista megváltozott. Nyomtatófájlok frissítése.",
-        "L'elenco dei file è cambiato. Aggiorna i file della stampante.", "ファイルリストを変更しました。プリンターファイルを更新します。",
-        "파일 목록이 변경되었습니다. 프린터 파일을 새로 고칩니다.", "Pakeistas failų sąrašas. Atnaujinkite spausdintuvo failus.",
-        "De bestandslijst is gewijzigd. Vernieuw printerbestanden.",
-        "Lista plików uległa zmianie. Odśwież pliki drukarki.",
-        "A lista de arquivos foi alterada. Atualize os arquivos da impressora.",
-        "Lista de fișiere sa schimbat. Reîmprospătați fișierele imprimantei.",
-        "Список файлов изменился. Обновите список файлов принтера.", "Fillistan har ändrats. Uppdatera skrivarfiler.",
-        "รายการไฟล์มีการเปลี่ยนแปลง รีเฟรชไฟล์เครื่องพิมพ์", "Dosya listesi değişti. Yazıcı Dosyalarını Yenileyin.",
-        "Список файлів змінено. Оновити файли принтера.", "Danh sách tập tin đã thay đổi. Làm mới tập tin máy in.",
-        "文件列表已更改。刷新打印机文件。", "文件清單已變更。刷新印表機檔案。",
+        "La llista de fitxers ha canviat. Actualitza-la.",
+        "Seznam souborů se změnil. Obnovte ho.",
+        "Dateiliste geändert. Bitte aktualisieren.",
+        "La lista de archivos cambió. Actualízala.",
+        "Fitxategien zerrenda aldatu da. Eguneratu.",
+        "La liste des fichiers a changé. Actualisez-la.",
+        "A fájllista megváltozott. Frissítse a listát.",
+        "Elenco dei file modificato. Aggiornalo.", "ファイル一覧が変わりました。更新してください。",
+        "파일 목록이 바뀌었습니다. 새로 고침하세요.", "Failų sąrašas pasikeitė. Atnaujinkite jį.",
+        "Bestandslijst gewijzigd. Vernieuw de lijst.",
+        "Lista plików się zmieniła. Odśwież ją.",
+        "A lista de arquivos mudou. Atualize-a.",
+        "Lista de fișiere s-a schimbat. Actualizați-o.",
+        "Список файлов изменился. Обновите его.", "Fillistan har ändrats. Uppdatera den.",
+        "รายการไฟล์เปลี่ยนไป โปรดรีเฟรชรายการ", "Dosya listesi değişti. Listeyi yenileyin.",
+        "Список файлів змінився. Оновіть його.", "Danh sách tệp đã thay đổi. Hãy làm mới danh sách.",
+        "文件列表已更改，请刷新。", "檔案清單已變更，請重新整理。",
     ),
     "The file will be saved on the printer without starting a print.": (
         "El fitxer es desarà a la impressora sense iniciar una impressió.",
@@ -15333,11 +16195,11 @@ CORE_MESSAGES = {
         "Tập tin này yêu cầu nhiều sợi.", "该文件需要多个灯丝。", "該文件需要多個燈絲。",
     ),
     "This printer has no camera.": (
-        "Aquesta impressora no té càmera.", "Tato tiskárna nemá fotoaparát.",
+        "Aquesta impressora no té càmera.", "Tato tiskárna nemá kameru.",
         "Dieser Drucker verfügt über keine Kamera.", "Esta impresora no tiene cámara.",
         "Inprimagailu honek ez du kamerarik.", "Cette imprimante n'a pas d'appareil photo.",
-        "Ebben a nyomtatóban nincs kamera.", "Questa stampante non è dotata di fotocamera.", "このプリンタにはカメラがありません。",
-        "이 프린터에는 카메라가 없습니다.", "Šiame spausdintuve nėra fotoaparato.", "Deze printer heeft geen camera.",
+        "Ebben a nyomtatóban nincs kamera.", "Questa stampante non ha una telecamera.", "このプリンタにはカメラがありません。",
+        "이 프린터에는 카메라가 없습니다.", "Šiame spausdintuve nėra kameros.", "Deze printer heeft geen camera.",
         "Ta drukarka nie jest wyposażona w aparat.", "Esta impressora não possui câmera.",
         "Această imprimantă nu are cameră.", "В этом принтере нет камеры.", "Den här skrivaren har ingen kamera.",
         "เครื่องพิมพ์นี้ไม่มีกล้อง", "Bu yazıcının kamerası yoktur.", "Цей принтер не має камери.",
@@ -15543,6 +16405,30 @@ CORE_MESSAGES = {
 
 # Other locales use the English key for these less common messages.
 EXTENDED_MESSAGES = {
+    "Adaptive layout": ("Adaptives Layout","Diseño adaptable","Disposition adaptative","Layout adattivo","自動レイアウト","반응형 레이아웃","Układ adaptacyjny","Layout adaptável","Адаптивная компоновка","Адаптивне компонування","自适应布局","自適應配置"),
+    "Columns adjust to the window width. Turn this off to arrange blocks manually.": (
+        "Die Spalten passen sich der Fensterbreite an. Zum manuellen Anordnen der Blöcke deaktivieren.",
+        "Las columnas se adaptan al ancho de la ventana. Desactiva esta opción para organizar los bloques a mano.",
+        "Les colonnes s’adaptent à la largeur de la fenêtre. Désactivez cette option pour placer les blocs manuellement.",
+        "Le colonne si adattano alla larghezza della finestra. Disattiva questa opzione per disporre i blocchi manualmente.",
+        "ウィンドウの幅に合わせて列数が変わります。手動で配置するにはオフにします。",
+        "창 너비에 따라 열 수가 바뀝니다. 블록을 직접 배치하려면 이 옵션을 끄세요.",
+        "Liczba kolumn zależy od szerokości okna. Wyłącz tę opcję, aby ręcznie rozmieścić bloki.",
+        "As colunas se ajustam à largura da janela. Desative esta opção para organizar os blocos manualmente.",
+        "Число колонок зависит от ширины окна. Отключите эту опцию, чтобы расположить блоки вручную.",
+        "Кількість стовпців залежить від ширини вікна. Вимкніть цю опцію, щоб розмістити блоки вручну.",
+        "列数随窗口宽度自动调整。关闭此选项可手动排列区块。",
+        "欄數隨視窗寬度自動調整。關閉此選項可手動排列區塊。",
+    ),
+    "List view": ("Listenansicht","Vista de lista","Vue en liste","Vista elenco","リスト表示","목록 보기","Widok listy","Exibir em lista","Показать списком","Показати списком","列表视图","清單檢視"),
+    "Grid view": ("Rasteransicht","Vista de cuadrícula","Vue en grille","Vista griglia","グリッド表示","격자 보기","Widok siatki","Exibir em grade","Показать плитками","Показати плитками","网格视图","格狀檢視"),
+    "Follow the printer selected in Prepare": (
+        "Drucker aus Vorbereitung übernehmen", "Seguir la impresora elegida en Preparar",
+        "Suivre l’imprimante choisie dans Préparer", "Segui la stampante scelta in Prepara",
+        "準備で選択したプリンターに連動", "준비에서 선택한 프린터 따르기", "Wybieraj drukarkę z zakładki Przygotowanie",
+        "Usar a impressora selecionada em Preparar", "Открывать принтер, выбранный в «Подготовке»",
+        "Відкривати принтер, вибраний у «Підготовці»", "跟随准备页面选择的打印机", "跟隨準備頁面選取的印表機",
+    ),
     "Reading charts": (
         "Messwertdiagramme", "Gráficos de lecturas", "Graphiques des mesures", "Grafici delle letture",
         "測定値のグラフ", "측정값 그래프", "Wykresy odczytów", "Gráficos de leituras", "Графики показаний",
@@ -15568,7 +16454,7 @@ EXTENDED_MESSAGES = {
         "Подтверждено", "Підтверджено", "已确认", "已確認",
     ),
     "Printer camera · Auto": (
-        "Druckerkamera · Automatisch", "Cámara de la impresora · Automática", "Caméra de l’imprimante · Auto", "Fotocamera stampante · Auto",
+        "Druckerkamera · Automatisch", "Cámara de la impresora · Automática", "Caméra de l’imprimante · Auto", "Telecamera stampante · Auto",
         "プリンターカメラ · 自動", "프린터 카메라 · 자동", "Kamera drukarki · Auto", "Câmera da impressora · Automática",
         "Камера принтера · Авто", "Камера принтера · Авто", "打印机摄像头 · 自动", "印表機攝影機 · 自動",
     ),
@@ -15649,7 +16535,7 @@ EXTENDED_MESSAGES = {
         "Wpisz CheckCode", "Inserir CheckCode", "Ввести CheckCode", "Ввести CheckCode", "输入 CheckCode", "輸入 CheckCode",
     ),
     "Check camera": (
-        "Kamera prüfen", "Comprobar cámara", "Vérifier la caméra", "Controlla la fotocamera", "カメラを確認", "카메라 확인",
+        "Kamera prüfen", "Comprobar cámara", "Vérifier la caméra", "Controlla la telecamera", "カメラを確認", "카메라 확인",
         "Sprawdź kamerę", "Verificar câmera", "Проверить камеру", "Перевірити камеру", "检查摄像头", "檢查攝影機",
     ),
     "Keep the original Printer page.": (
@@ -15661,7 +16547,7 @@ EXTENDED_MESSAGES = {
         "保留原有的打印机页面。", "保留原有的印表機頁面。",
     ),
     "Camera frame received.": (
-        "Kamerabild empfangen.", "Imagen de la cámara recibida.", "Image de la caméra reçue.", "Immagine della fotocamera ricevuta.",
+        "Kamerabild empfangen.", "Imagen de la cámara recibida.", "Image de la caméra reçue.", "Immagine della telecamera ricevuta.",
         "カメラのフレームを受信しました。", "카메라 프레임을 받았습니다.", "Odebrano klatkę z kamery.", "Quadro da câmera recebido.",
         "Получен кадр с камеры.", "Отримано кадр із камери.", "已收到摄像头画面。", "已收到攝影機畫面。",
     ),
@@ -15705,7 +16591,7 @@ EXTENDED_MESSAGES = {
         "Foto bei Druckende", "Foto al terminar", "Photo en fin d’impression", "Foto a fine stampa", "完了時の写真", "완료 시 사진", "Zdjęcie po wydruku", "Foto ao concluir", "Снимок по завершении", "Знімок після завершення", "完成时拍照", "完成時拍照",
     ),
     "Direct printer camera only": (
-        "Nur direkte Druckerkamera", "Solo cámara directa de la impresora", "Caméra directe de l’imprimante uniquement", "Solo fotocamera diretta della stampante", "プリンターの直接接続カメラのみ", "프린터 직결 카메라만", "Tylko bezpośrednia kamera drukarki", "Só câmera direta da impressora", "Только прямая камера принтера", "Лише пряма камера принтера", "仅限打印机直连摄像头", "僅限印表機直連攝影機",
+        "Nur direkte Druckerkamera", "Solo cámara directa de la impresora", "Caméra directe de l’imprimante uniquement", "Solo telecamera diretta della stampante", "プリンターの直接接続カメラのみ", "프린터 직결 카메라만", "Tylko bezpośrednia kamera drukarki", "Só câmera direta da impressora", "Только прямая камера принтера", "Лише пряма камера принтера", "仅限打印机直连摄像头", "僅限印表機直連攝影機",
     ),
     "Find in printer files": (
         "In Druckerdateien suchen", "Buscar en la impresora", "Rechercher sur l’imprimante", "Cerca tra i file della stampante", "プリンターのファイルを検索", "프린터 파일에서 찾기", "Znajdź w plikach drukarki", "Buscar nos arquivos da impressora", "Найти в файлах принтера", "Знайти у файлах принтера", "在打印机文件中查找", "在印表機檔案中尋找",
@@ -15738,7 +16624,7 @@ EXTENDED_MESSAGES = {
         "Einstellungen exportieren", "Exportar preferencias", "Exporter les préférences", "Esporta preferenze", "設定を書き出す", "설정 내보내기", "Eksportuj ustawienia", "Exportar preferências", "Экспорт настроек", "Експорт налаштувань", "导出偏好设置", "匯出偏好設定",
     ),
     "No printer or camera credentials": (
-        "Ohne Drucker- und Kamerazugangsdaten", "Sin credenciales de impresora ni cámara", "Sans identifiants de caméra ou d’imprimante", "Senza credenziali della stampante o della fotocamera", "プリンターやカメラの認証情報を除く", "프린터 및 카메라 인증 정보 제외", "Bez danych logowania do drukarki i kamery", "Sem credenciais da impressora ou câmera", "Без данных подключения принтера и камеры", "Без даних підключення принтера й камери", "不包含打印机或摄像头凭据", "不包含印表機或攝影機憑證",
+        "Ohne Drucker- und Kamerazugangsdaten", "Sin credenciales de impresora ni cámara", "Sans identifiants de caméra ou d’imprimante", "Senza credenziali della stampante o della telecamera", "プリンターやカメラの認証情報を除く", "프린터 및 카메라 인증 정보 제외", "Bez danych logowania do drukarki i kamery", "Sem credenciais da impressora ou câmera", "Без данных подключения принтера и камеры", "Без даних підключення принтера й камери", "不包含打印机或摄像头凭据", "不包含印表機或攝影機憑證",
     ),
     "Restore printer page": (
         "Druckerseite wiederherstellen", "Restaurar página de la impresora", "Rétablir la page de l’imprimante", "Ripristina pagina stampante", "プリンターページに戻す", "프린터 페이지 복원", "Przywróć stronę drukarki", "Restaurar página da impressora", "Вернуть штатную страницу", "Відновити сторінку принтера", "恢复打印机页面", "還原印表機頁面",
@@ -15786,7 +16672,7 @@ EXTENDED_MESSAGES = {
         "Druckplatte fehlt", "Falta la placa", "Plateau absent", "Piastra assente", "プレート未検出", "플레이트 없음", "Brak płyty", "Placa ausente", "Пластина не обнаружена", "Пластину не виявлено", "未检测到打印板", "未偵測到列印板",
     ),
     "Camera unavailable": (
-        "Kamera nicht verfügbar", "Cámara no disponible", "Caméra indisponible", "Fotocamera non disponibile", "カメラ利用不可", "카메라 사용 불가", "Kamera niedostępna", "Câmera indisponível", "Камера недоступна", "Камера недоступна", "摄像头不可用", "攝影機無法使用",
+        "Kamera nicht verfügbar", "Cámara no disponible", "Caméra indisponible", "Telecamera non disponibile", "カメラ利用不可", "카메라 사용 불가", "Kamera niedostępna", "Câmera indisponível", "Камера недоступна", "Камера недоступна", "摄像头不可用", "攝影機無法使用",
     ),
     "Home X": (
         "X-Referenzfahrt", "Origen X", "Origine X", "Origine X", "X 原点復帰", "X 원점 복귀", "Bazowanie X", "Origem X", "Парковка по X", "Паркування X", "X 轴归零", "X 軸歸零",
@@ -15912,32 +16798,32 @@ EXTENDED_MESSAGES = {
     "Camera URL: {status}": (
         "Kamera-URL: {status}", "URL de la cámara: {status}", "URL de la caméra : {status}",
         "URL della telecamera: {status}", "カメラURL：{status}", "카메라 URL: {status}", "Adres URL kamery: {status}",
-        "URL da câmera: {status}", "Адрес камеры: {status}", "URL-адреса камери: {status}", "相机网址：{status}",
-        "相機網址：{status}",
+        "URL da câmera: {status}", "Адрес камеры: {status}", "URL-адреса камери: {status}", "摄像头网址：{status}",
+        "攝影機網址：{status}",
     ),
     "Camera frame exceeds the size limit.": (
         "Der Kamerarahmen überschreitet die Größenbeschränkung.", "El marco de la cámara excede el límite de tamaño.",
         "Le cadre de la caméra dépasse la limite de taille.",
-        "La cornice della fotocamera supera il limite di dimensione.", "カメラのフレームがサイズ制限を超えています。",
+        "Il fotogramma supera il limite di dimensione.", "カメラのフレームがサイズ制限を超えています。",
         "카메라 프레임이 크기 제한을 초과했습니다.", "Ramka kamery przekracza limit rozmiaru.",
         "O quadro da câmera excede o limite de tamanho.", "Кадр с камеры слишком большой.",
-        "Рамка камери перевищує обмеження розміру.", "相机框超出尺寸限制。", "相機框超出尺寸限制。",
+        "Рамка камери перевищує обмеження розміру.", "摄像头框超出尺寸限制。", "攝影機框超出尺寸限制。",
     ),
     "Camera is in use. Close the other view and reconnect.": (
         "Kamera wird verwendet. Schließen Sie die andere Ansicht und stellen Sie die Verbindung wieder her.",
         "La cámara está en uso. Cierra la otra vista y vuelve a conectarte.",
         "La caméra est en cours d'utilisation. Fermez l’autre vue et reconnectez-vous.",
-        "La fotocamera è in uso. Chiudi l'altra vista e riconnettiti.", "カメラが使用中です。他のビューを閉じて、再接続します。",
+        "La telecamera è in uso. Chiudi l'altra vista e riconnettiti.", "カメラが使用中です。他のビューを閉じて、再接続します。",
         "카메라가 사용중입니다. 다른 보기를 닫고 다시 연결하십시오.", "Kamera jest w użyciu. Zamknij drugi widok i połącz się ponownie.",
         "A câmera está em uso. Feche a outra visualização e reconecte.",
         "Камера уже открыта. Закройте другой просмотр и подключитесь снова.",
-        "Камера використовується. Закрийте інше подання та знову підключіться.", "相机正在使用中。关闭另一个视图并重新连接。",
-        "相機正在使用中。關閉另一個視圖並重新連線。",
+        "Камера використовується. Закрийте інше подання та знову підключіться.", "摄像头正在使用中。关闭另一个视图并重新连接。",
+        "攝影機正在使用中。關閉另一個視圖並重新連線。",
     ),
     "Camera is warming up": (
-        "Kamera wärmt auf", "La cámara se está calentando", "La caméra chauffe", "La fotocamera si sta riscaldando",
+        "Kamera wärmt auf", "La cámara se está calentando", "La caméra chauffe", "Avvio della telecamera",
         "カメラがウォーミングアップ中です", "카메라 준비 중", "Kamera nagrzewa się", "A câmera está aquecendo", "Камера запускается",
-        "Камера розігрівається", "相机正在预热", "相機正在預熱",
+        "Камера розігрівається", "摄像头正在预热", "攝影機正在預熱",
     ),
     "Camera stream ended. Reconnect to try again.": (
         "Kamerastream beendet. Stellen Sie die Verbindung wieder her, um es erneut zu versuchen.",
@@ -16142,12 +17028,12 @@ EXTENDED_MESSAGES = {
         "Der MJPEG-Stream konnte nicht geöffnet werden. Überprüfen Sie die Kamera-URL.",
         "No se pudo abrir la transmisión MJPEG. Verifique la URL de la cámara.",
         "Impossible d'ouvrir le flux MJPEG. Vérifiez l'URL de la caméra.",
-        "Impossibile aprire il flusso MJPEG. Controlla l'URL della fotocamera.",
+        "Impossibile aprire il flusso MJPEG. Controlla l'URL della telecamera.",
         "MJPEG ストリームを開けませんでした。カメラのURLを確認してください。", "MJPEG 스트림을 열 수 없습니다. 카메라 URL을 확인하세요.",
         "Nie można otworzyć strumienia MJPEG. Sprawdź adres URL kamery.",
         "Não foi possível abrir o fluxo MJPEG. Verifique o URL da câmera.",
         "Не удалось открыть поток MJPEG. Проверьте URL-адрес камеры.",
-        "Не вдалося відкрити потік MJPEG. Перевірте URL камери.", "无法打开MJPEG 流。检查相机 URL。", "無法開啟MJPEG 流。檢查相機 URL。",
+        "Не вдалося відкрити потік MJPEG. Перевірте URL камери.", "无法打开MJPEG 流。检查摄像头 URL。", "無法開啟MJPEG 流。檢查攝影機 URL。",
     ),
     "Could not read a snapshot from the printer.": (
         "Ein Schnappschuss konnte nicht vom Drucker gelesen werden.",
@@ -16170,9 +17056,9 @@ EXTENDED_MESSAGES = {
     ),
     "Could not read the camera.": (
         "Die Kamera konnte nicht gelesen werden.", "No se pudo leer la cámara.", "Impossible de lire la caméra.",
-        "Impossibile leggere la fotocamera.", "カメラを読み取れませんでした。", "카메라를 읽을 수 없습니다.",
+        "Impossibile leggere la telecamera.", "カメラを読み取れませんでした。", "카메라를 읽을 수 없습니다.",
         "Nie można odczytać danych z kamery.", "Não foi possível ler a câmera.", "Не удалось прочитать данные камеры.",
-        "Не вдалося прочитати камеру.", "无法读取相机。", "無法讀取相機。",
+        "Не вдалося прочитати камеру.", "无法读取摄像头。", "無法讀取攝影機。",
     ),
     "Could not read the saved printer web interface URLs.": (
         "Die gespeicherten Webschnittstellen-URLs des Druckers konnten nicht gelesen werden.",
@@ -16275,7 +17161,7 @@ EXTENDED_MESSAGES = {
     "Empty camera stream": (
         "Leerer Kamerastream", "Transmisión de cámara vacía", "Flux de caméra vide", "Flusso della telecamera vuoto",
         "空のカメラストリーム", "빈 카메라 스트림", "Pusty strumień kamery", "Fluxo de câmera vazio", "Камера не передаёт кадры",
-        "Порожній потік камери", "空相机流", "空相機流",
+        "Порожній потік камери", "空摄像头流", "空攝影機流",
     ),
     "Ended: {time}": (
         "Beendet: {time}", "Finalizó: {time}", "Terminé : {time}", "Terminato: {time}", "終了：{time}", "종료됨: {time}",
@@ -16497,7 +17383,7 @@ EXTENDED_MESSAGES = {
         "Live-Kamera · {printer}", "Cámara en vivo · {printer}", "Caméra en direct · {printer}",
         "Telecamera live · {printer}", "ライブカメラ・{printer}", "라이브 카메라 · {printer}", "Kamera na żywo · {printer}",
         "Câmera ao vivo · {printer}", "Камера в прямом эфире · {printer}", "Камера в реальному часі · {printer}",
-        "现场摄像头·{printer}", "現場攝影機·{printer}",
+        "实时摄像头 · {printer}", "即時攝影機 · {printer}",
     ),
     "MJPEG stream URL (HTTP or HTTPS)": (
         "MJPEG-Stream-URL (HTTP oder HTTPS)", "URL de transmisión MJPEG (HTTP o HTTPS)",
@@ -16522,7 +17408,7 @@ EXTENDED_MESSAGES = {
         "카메라 프레임이 수신되지 않았습니다. 다시 시도하려면 연결하세요.", "Nie odebrano ramki z kamery. Połącz się, aby spróbować ponownie.",
         "Nenhum quadro de câmera recebido. Conecte-se para tentar novamente.",
         "Не получен кадр с камеры. Подключитесь, чтобы повторить попытку.",
-        "Кадр камери не отримано. Підключіться, щоб повторити спробу.", "未接收到相机帧。连接再试一次。", "未接收到相機訊框。連接再試一次。",
+        "Кадр камери не отримано. Підключіться, щоб повторити спробу.", "未接收到摄像头帧。连接再试一次。", "未接收到攝影機訊框。連接再試一次。",
     ),
     "No frame received. Check the URL and confirm the stream uses MJPEG.": (
         "Kein Frame empfangen. Überprüfen Sie die URL und bestätigen Sie, dass der Stream MJPEG verwendet.",
@@ -16663,8 +17549,8 @@ EXTENDED_MESSAGES = {
         "Öffnen der Creator 5 Pro-Kamera…", "Abriendo la cámara Creator 5 Pro…",
         "Ouverture de la caméra Creator 5 Pro…", "Apertura della telecamera Creator 5 Pro…", "Creator 5 Pro カメラを開く…",
         "Creator 5 Pro 카메라 열기…", "Otwieranie kamery Creator 5 Pro…", "Abrindo a câmera Creator 5 Pro…",
-        "Подключение камеры Creator 5 Pro…", "Відкриття камери Creator 5 Pro…", "打开Creator 5 Pro相机...",
-        "開啟Creator 5 Pro相機...",
+        "Подключение камеры Creator 5 Pro…", "Відкриття камери Creator 5 Pro…", "打开Creator 5 Pro摄像头...",
+        "開啟Creator 5 Pro攝影機...",
     ),
     "Other nozzles": (
         "Andere Düsen", "Otras boquillas", "Autres buses", "Altri ugelli", "その他のノズル", "기타 노즐", "Inne dysze",
@@ -16720,7 +17606,7 @@ EXTENDED_MESSAGES = {
     ),
     "Printer camera feed": (
         "Bild der Druckerkamera", "Vídeo de la cámara de la impresora", "Vidéo de la caméra de l’imprimante",
-        "Video della fotocamera della stampante", "プリンターのカメラ映像", "프린터 카메라 영상", "Obraz z kamery drukarki",
+        "Video della telecamera della stampante", "プリンターのカメラ映像", "프린터 카메라 영상", "Obraz z kamery drukarki",
         "Vídeo da câmera da impressora", "Изображение с камеры принтера", "Зображення з камери принтера", "打印机摄像头画面",
         "印表機攝影機畫面",
     ),
@@ -16873,7 +17759,7 @@ EXTENDED_MESSAGES = {
         "Salva un fotogramma dalla vista della telecamera attiva.", "アクティブなカメラビューからフレームを保存します。",
         "활성 카메라 보기에서 프레임을 저장합니다.", "Zapisz klatkę z aktywnego widoku kamery.",
         "Salve um quadro da visualização da câmera ativa.", "Сохраните кадр из открытой трансляции камеры.",
-        "Збережіть кадр з активної камери.", "保存活动摄像机视图中的帧。", "儲存活動攝影機檢視中的畫面。",
+        "Збережіть кадр з активної камери.", "保存当前摄像头画面。", "儲存目前的攝影機畫面。",
     ),
     "Save and wait a few seconds: temperatures and progress appear here.": (
         "Speichern und einige Sekunden warten: Hier werden Temperaturen und Fortschritt angezeigt.",
@@ -17379,7 +18265,7 @@ EXTENDED_MESSAGES = {
     ),
     "Waiting for job status": (
         "Warten auf Auftragsstatus", "Esperando el estado del trabajo", "En attente du statut du travail",
-        "In attesa dello stato del lavoro", "ジョブ待ち状態", "작업 상태 대기 중", "Oczekiwanie na status zadania",
+        "In attesa dello stato del lavoro", "ジョブの状態を取得中", "작업 상태 대기 중", "Oczekiwanie na status zadania",
         "Aguardando status do trabalho", "Ожидание статуса задания", "Очікування статусу завдання", "等待作业状态", "等待作業狀態",
     ),
     "Waiting for printer…": (
@@ -17457,7 +18343,7 @@ EXTENDED_MESSAGES = {
         "Sterowanie temperaturą stołu jest niedostępne dla tej drukarki.", "O controle de temperatura da mesa não está disponível nesta impressora.", "Управление температурой стола недоступно для этого принтера.", "Керування температурою столу недоступне для цього принтера.", "此打印机不支持热床温度控制。", "此印表機不支援熱床溫度控制。",
     ),
     "Camera stream disconnected.": (
-        "Kamerastream getrennt.", "Transmisión de cámara desconectada.", "Flux caméra déconnecté.", "Flusso fotocamera disconnesso.", "カメラ映像が切断されました。", "카메라 스트림 연결이 끊어졌습니다.",
+        "Kamerastream getrennt.", "Transmisión de cámara desconectada.", "Flux caméra déconnecté.", "Flusso telecamera disconnesso.", "カメラ映像が切断されました。", "카메라 스트림 연결이 끊어졌습니다.",
         "Strumień kamery został rozłączony.", "Fluxo da câmera desconectado.", "Поток камеры отключён.", "Потік камери відключено.", "摄像头画面已断开。", "攝影機畫面已中斷。",
     ),
     "CheckCode required for job controls.": (

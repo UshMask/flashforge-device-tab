@@ -158,6 +158,7 @@ async function checkLayout(browser, panel) {
   assert.equal(await root.getAttribute('data-theme'), 'dark');
   await page.locator('#files-section summary').click();
   await waitForPanel('files-section', false);
+  await page.evaluate(()=>localStorage.setItem('ff-three:'+workspaceDevice(),'0'));
   await chooseLayout(page, 'camera', 'light');
   assert.equal(await root.getAttribute('data-density'), null);
   assert.equal(await root.getAttribute('data-theme'), 'light');
@@ -368,7 +369,9 @@ async function checkFleetAndHistory(browser, urls) {
   const classic = (await first.locator('.jobs-camera').boundingBox()).width;
   assert.ok(await first.locator('.fleet-readings').isHidden());
   await chooseLayout(page,'camera','dark');
-  assert.deepEqual(await palette(), classicDark, 'Both layouts share the dark palette');
+  const modernDark = await palette();
+  assert.notDeepEqual(modernDark,classicDark);
+  assert.equal(modernDark[0],'#1e2022');
   await first.locator('.fleet-readings').waitFor();
   assert.match(await first.locator('[data-nozzle]').textContent(),/212/);
   assert.match(await first.locator('[data-eta]').textContent(),/17/);
@@ -382,6 +385,7 @@ async function checkFleetAndHistory(browser, urls) {
   }
   await page.locator('#historyTab').click();
   await rows.first().waitFor();
+  assert.deepEqual(await palette(),modernDark,'Modern history and fleet share one palette');
   assert.equal(await rows.first().locator('td').count(),5);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),'history overflow');
   assert.deepEqual(errors,[]);
@@ -496,19 +500,20 @@ async function main() {
     await monitorCamera.locator('#cameraSnapshot').waitFor({state:'visible'});
     assert.ok(await monitorCamera.locator('#cameraImage').evaluate(img => img.naturalWidth > 0));
     const viewer = page.locator('#jobsCameraDialog');
-    const expandMonitor = monitorCamera.getByRole('button', {name:'Enlarge camera'});
+    const expandMonitor = monitorCamera.getByRole('button', {name:'Enlarge camera view',exact:true});
     const liveImage = monitorCamera.locator('#cameraImage');
     const monitorSessions = (await stats()).sessions;
     await chooseLayout(page,'camera','light');
     await liveImage.waitFor({state:'visible'});
-    assert.ok(await page.locator('#jobPanel #job #pausePrint').isVisible());
+    assert.ok(await page.locator('#jobStrip #job #pausePrint').isVisible());
     assert.ok((await liveImage.boundingBox()).width > (await page.locator('#printerTools').boundingBox()).width);
     for (const width of [1487, 1024, 840, 736, 375, 320]) {
       await page.setViewportSize({width,height:800});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'overflow at ' + width);
       const job = await page.locator('#job').boundingBox();
       const readings = await page.locator('#readingsPanel').boundingBox();
-      assert.ok(width > 820 ? job.x + job.width <= readings.x : job.y < readings.y, 'job placement at '+width);
+      assert.ok(await page.locator('#monitor[data-three]').count());
+      assert.ok(job.y + job.height <= readings.y, 'job placement at '+width);
     }
     await page.setViewportSize({width:1024,height:800});
     await chooseLayout(page,'classic','orca');
@@ -631,7 +636,7 @@ async function main() {
       await page.setViewportSize({width:1024,height:800});
       await page.emulateMedia({colorScheme:'dark'});
     }
-    await creator.getByRole('button', {name:'Enlarge camera'}).click();
+    await creator.getByRole('button', {name:'Enlarge camera view',exact:true}).click();
     await page.locator('#jobsCameraDialog [data-stream]').waitFor({state:'visible'});
     assert.equal((await stats()).sessions, 1);
     await page.locator('#jobsCameraDialog button').click();
@@ -708,7 +713,7 @@ async function main() {
     assert.equal(readyPreview.y, readyFrame.y);
     assert.equal(readyPreview.height, readyFrame.height);
     const readyFrameUrl = await currentStream.getAttribute('src');
-    await creator.getByRole('button', {name:'Enlarge camera'}).click();
+    await creator.getByRole('button', {name:'Enlarge camera view',exact:true}).click();
     await page.locator('#jobsCameraDialog [data-stream]').waitFor({state:'visible'});
     await page.locator('#jobsCameraDialog button').click();
     await currentStream.waitFor({state:'visible'});
@@ -1110,14 +1115,14 @@ async function main() {
     const directSessions = (await stats()).direct_sessions;
     assert.ok(await directCamera.locator('#cameraSnapshot').isHidden());
     const directViewer = direct.locator('#jobsCameraDialog');
-    await directCamera.getByRole('button', {name:'Enlarge camera'}).click();
+    await directCamera.getByRole('button', {name:'Enlarge camera view',exact:true}).click();
     await directViewer.locator('#cameraImage').waitFor({state:'visible'});
     await directViewer.getByRole('button', {name:'Close'}).click();
     await directCamera.locator('#cameraImage').waitFor({state:'visible'});
     assert.equal((await stats()).direct_sessions, directSessions);
     await openDirectSettings.click();
     await directSettings.getByRole('button', {name:'Disconnect', exact:true}).click();
-    assert.ok(await directCamera.getByRole('button', {name:'Enlarge camera'}).isHidden());
+    assert.ok(await directCamera.getByRole('button', {name:'Enlarge camera view',exact:true}).isHidden());
     await direct.close();
     const switchModel = await fetch(new URL('/simulator/creator5', urls.stats));
     assert.equal(switchModel.status, 204);

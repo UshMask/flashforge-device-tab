@@ -27,11 +27,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install build tools
+        run: npm ci --prefix tools --ignore-scripts --no-audit --no-fund
       - name: Build and verify the single-file distribution
         run: |
           New-Item -ItemType Directory -Path verified
           Copy-Item -Recurse tests verified/tests
-          python tools/build_release.py flashforge_device_tab.py verified/flashforge_device_tab.py
+          python tools/build_release.py flashforge_device_tab.py verified/flashforge_device_tab.py --optimized --sizes
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s verified/tests
       - name: Check panel regressions
@@ -63,10 +65,11 @@ jobs:
 
       - name: Publish release to OrcaCloud
         env:
+          GH_TOKEN: ${{ github.token }}
           VERIFIED_SHA256: ${{ needs.verify.outputs.sha256 }}
         run: |
           set -euo pipefail
-          python3 tools/build_release.py "$PLUGIN_FILE" "$PLUGIN_TARGET"
+          gh release download "$GITHUB_REF_NAME" --pattern "$PLUGIN_FILE" --output "$PLUGIN_TARGET"
           echo "$VERIFIED_SHA256  $PLUGIN_TARGET" | sha256sum --check -
           oidc_token="$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=orcacloud" | jq -er .value)"

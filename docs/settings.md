@@ -6,10 +6,44 @@ Choose **Settings → Appearance → Interface layout**. Classic is the default.
 
 ## Choosing an interface layout
 
-**Classic** keeps the familiar dashboard. **Modern** starts with the job,
-camera and printer files on the left. Readings sit below manual controls on
-the right. Expand **Printer Files** or **Readings** to full width and press
-Esc to return.
+**Classic** keeps the familiar dashboard. **Modern** defaults to **Adaptive layout**.
+The monitor uses one, two or three columns depending on the window width.
+The job spans the top. On wide screens, the camera, materials and printer files
+are on the left, readings in the center and controls on the right. Fold the
+camera to give files more room. Closing a graph enlarges the remaining graphs.
+
+Drag the gaps between columns or between the camera and files. During a print
+in a window at least 821 pixels wide, drag below the job card to adjust its
+height, or beside the preview and printer to adjust their widths. The card
+always leaves room for controls. Double-click a gap to restore its default.
+You can also tab to a divider and use the arrow keys or Home. Proportions are
+saved for each printer and adapt to the window size.
+
+The small lines beside nozzle and bed show the last three minutes of readings.
+
+The job card shows the printer name, status and address. Select the name to
+switch monitors when several printers are configured. This does not change
+OrcaSlicer's print destination. Click the IP address to copy it. The history
+icon opens records for this printer only.
+
+When the two addresses differ, an amber warning shows where OrcaSlicer will
+send the file. Click it or the info icon to compare addresses, check the
+serial number and see where to change the destination. If OrcaSlicer has
+no confirmed address, the details show **Not confirmed**.
+
+Scroll through all **Printer Files** below the camera in grid or list view.
+Use the chevron to collapse the panel or the expand icon to open the searchable catalog.
+Selecting a file opens the same dialog with that file selected. Check the printer in its
+header before printing. Press Esc, click the close button or click outside
+the dialog to return.
+
+To restore your custom arrangement, turn off **Customize monitor → Adaptive layout**
+and save. The choice is stored per printer.
+
+The button next to file search switches between list and grid without clearing the
+search or selected file. Modern opens a detected printer stream automatically
+when the camera is visible. **Disconnect** stops automatic viewing for that printer.
+Choose **Watch** to resume or **Only during an active print** to limit streaming.
 
 ### Customize monitor
 
@@ -64,9 +98,12 @@ OrcaSlicer**. The last option follows the system when the host does not
 report its theme. The former system-only preference now follows OrcaSlicer.
 
 FlashForge uses the built-in **Printer** tab for FlashForge profiles by default.
-When changing the printer IP in OrcaSlicer, use the same address as in the
-plugin settings. Leave **Web UI** blank. The plugin attaches the monitor
-automatically without changing the address used for printing.
+**Follow the printer selected in Prepare** opens a matching saved printer by
+default. Select another printer in the monitor or **All printers** to override
+it until the next profile change. Turn following off to keep your last choice.
+If the destination is missing or not listed, the monitor uses a saved printer.
+Leave **Web UI** blank for automatic setup. Sending from OrcaSlicer still uses
+the profile address. Check the destination before sending.
 Choose the separate **FlashForge** tab in **Settings → Monitor → Tab placement**,
 save, then restart OrcaSlicer. **Reading charts** controls the graphs and
 visible temperature lines. Classic also offers shared or separate scales.

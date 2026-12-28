@@ -73,6 +73,8 @@ async function main(){
     await page.addInitScript(host=>{
       if(sessionStorage.getItem('testReload'))return;
       localStorage.clear();
+      // Exercise the existing custom two-column layout before enabling the new preset.
+      for (const id of ['', host, '192.0.2.52']) localStorage.setItem('ff-three:'+id,'0');
       localStorage.setItem('ff-display-settings',JSON.stringify({monitorLayout:'camera',theme:'dark',previews:false,chartRange:15}));
       const key='flashforge-device-tab-camera-/'+host+'/';
       localStorage.setItem(key,location.origin+'/fixture.jpg');
@@ -173,7 +175,16 @@ async function main(){
           assert.equal(await page.locator('#nozzleDetail .target').count(),0);
           assert.equal(await page.locator('#materials').evaluate(n=>n.parentElement.id),'printerTools');
         }
-        if(family==='ad5x')assert.equal(await page.locator('#materials').evaluate(n=>n.parentElement.id),'printerTools');
+        if(family==='ad5x'){
+          assert.equal(await page.locator('#materials').evaluate(n=>n.parentElement.id),'printerTools');
+          await page.click('#materials .panel-fold',{timeout:3000});
+          assert.ok(!await visible('slots'));
+          await page.click('#materials .workspace-toggle');
+          assert.ok(await visible('slots'));
+          await page.keyboard.press('Escape');
+          assert.ok(!await visible('slots'));
+          await page.click('#materials .panel-fold');
+        }
         for(const width of [320,820,840,1024,1366]){
           await page.setViewportSize({width,height:850});
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),model+' '+width);
@@ -215,7 +226,25 @@ async function main(){
       assert.equal(await visible('monitorIdentity'),false);
       assert.equal(await page.locator('#jobPanel > #job').count(),1);
       assert.equal(await page.locator('#printerTools > #materials').count(),1);
-      if(family==='creator')assert.equal(await visible('otherTools'),true);
+      if(family==='creator'){
+        assert.equal(await visible('otherTools'),true);
+        status=fixture(model,family,'READY');
+        status.tools=[];
+        await poll();
+        status=fixture(model,family,'READY');
+        await poll();
+        assert.equal(await page.inputValue('#chartTool'),'t1');
+        status=fixture(model,family,'PRINTING');
+        await poll();
+        assert.equal(await page.inputValue('#chartTool'),'t2');
+        await page.evaluate(()=>{el('chartTool').value='t3';el('chartTool').onchange();});
+        await poll();
+        assert.equal(await page.inputValue('#chartTool'),'t3');
+        offline=true;
+        await poll();
+        assert.match(await page.getAttribute('#status','title'),/CheckCode/);
+        offline=false;
+      }
       if(model==='Adventurer 5M'){
         status=fixture(model,family,'PAUSED');
         await poll();
@@ -241,7 +270,7 @@ async function main(){
     assert.doesNotMatch(await page.getAttribute('#status','title'),/Creator|CheckCode/);
     const lockedControls = async () => {
       assert.deepEqual(await page.locator('#manualPanel :enabled,#timerPanel :enabled,#calibrationPanel :enabled')
-        .evaluateAll(nodes=>nodes.filter(n=>n.id!=='dismissBedTemp' && n.matches('button,input,select')).map(n=>n.id||n.outerHTML.slice(0,60))),[]);
+        .evaluateAll(nodes=>nodes.filter(n=>n.id!=='dismissBedTemp' && !n.matches('summary > .workspace-toggle') && n.matches('button,input,select')).map(n=>n.id||n.outerHTML.slice(0,60))),[]);
     };
     await lockedControls();
     await page.evaluate(()=>{readingPlots.get('bed').open=true;drawInlinePlots()});
@@ -301,12 +330,269 @@ async function main(){
     });
     await poll();
     await page.waitForFunction(()=>catalogLoaded && reportedCameraSource && !el('cameraWatch').hidden);
+    // Same 5M, automatic USB stream, no active print. Preserve the editable layout.
+    await page.setViewportSize({width:1530,height:1010});
+    status.fan=0;
+    status.sensors={endstops:{x:"TEST_SENSOR"}};
+    await page.evaluate(()=>{
+      cameraOnPrint.checked=false;
+      localStorage.removeItem(onPrintKey);
+      localStorage.removeItem(resumeKey);
+      display.previews=true;
+      nativePage.href='http://192.0.2.31/';
+      nativePage.hidden=false;
+    });
+    await poll();
+    await page.locator('#cameraImage').waitFor();
+    assert.equal(await page.evaluate(()=>directCameraSource),printerStream);
+    await page.click('#editWorkspace');
+    assert.ok(!await page.isChecked('#adaptiveLayout'));
+    {
+      const preview=process.env.FF_PREVIEW ? require('fs').readFileSync(process.env.FF_PREVIEW) :
+        Buffer.from(await page.evaluate(()=>{
+          const canvas=document.createElement('canvas');
+          canvas.width=canvas.height=512;
+          const ctx=canvas.getContext('2d');
+          ctx.fillRect(40,208,120,240);
+          ctx.fillRect(300,208,140,100);
+          return canvas.toDataURL().split(',')[1];
+        }),'base64');
+      await page.route('**/preview/0*',route=>route.fulfill({body:preview,contentType:'image/png'}));
+    }
+    await page.check('#adaptiveLayout');
+    assert.ok(await visible('adaptiveHint') && !await visible('workspaceLists'));
+    await page.click('#workspaceSave');
+    await page.waitForFunction(()=>el('monitor').hasAttribute('data-three') && el('files-section').open);
+    await poll();
+    await page.waitForFunction(()=>['nozzle','bed','fan'].every(k=>!el(k+'Detail').hidden));
+    await page.waitForTimeout(200);
+    assert.equal(await visible('fileDock'),false);
+    assert.ok(await visible('jobFiles'));
+    assert.equal(await page.locator('#readingDock #readingsPanel').count(),1);
+    assert.ok(await page.evaluate(()=>[...document.querySelectorAll('.heaters strong canvas')].length===2 &&
+      [...document.querySelectorAll('.heaters strong canvas')].every(c=>{
+        const box=c.getBoundingClientRect(), actual=c.nextElementSibling.getBoundingClientRect();
+        return box.width>0 && box.height<=12 && Math.abs(box.y+box.height/2-actual.y-actual.height/2)<2 &&
+          c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x);
+      })));
+    assert.equal(await page.locator('#job #singlePrinterName').innerText(),'Adventurer 5M');
+    assert.equal(await page.locator('#job #printerLinks').count(),1);
+    const streamBefore=await page.locator('#cameraImage').getAttribute('src');
+    assert.equal(await page.locator('#job #monitorAddress').innerText(),host);
+    assert.equal(await page.locator('#job #deviceNotice button').count(),1);
+    assert.ok(!(await page.innerText('#job')).includes('SN'));
+    await capture('three-inline');
+    for(const id of ['manualPanel','timerPanel','calibrationPanel','readingsPanel']){
+      const panel=page.locator('#'+id);
+      const previous=await panel.evaluate(node=>node.open);
+      await panel.locator('summary .workspace-toggle').click();
+      assert.ok((await panel.boundingBox()).width>1300,'wide '+id);
+      assert.ok(!await visible('quickFiles') && await visible('job'));
+      await page.keyboard.press('Escape');
+      assert.equal(await panel.evaluate(node=>node.open),previous);
+      assert.ok(await visible('quickFiles'));
+    }
+    await page.click('#quickFiles .panel-fold');
+    assert.ok(!await visible('quickGrid') && await visible('jobFiles'));
+    await page.click('#quickFiles .panel-fold');
+    assert.ok(await visible('quickGrid'));
+    const other=destination;
+    destination=host;
+    await poll();
+    assert.ok(!await visible('deviceNotice'));
+    await capture('ready-match');
+    assert.ok((await page.locator('#job').boundingBox()).height<65);
+    await page.evaluate(()=>{
+      Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copiedHost=text}});
+    });
+    await page.click('#monitorAddress');
+    assert.equal(await page.evaluate(()=>window.copiedHost),host);
+    await page.evaluate(()=>{delete navigator.clipboard; updateDestination({...destinationData,transfer:'sending'});});
+    assert.ok(await visible('deviceNotice'));
+    assert.equal(await page.locator('#deviceNotice button').count(),0);
+    await poll();
+    destination='';
+    await poll();
+    assert.ok(!await visible('deviceNotice'));
+    destination=other;
+    await poll();
+    await page.click('#deviceNotice button');
+    const routeDetails=await page.innerText('#infoBody');
+    assert.ok(routeDetails.includes(host) && routeDetails.includes(other) && routeDetails.includes('Wi-Fi'));
+    await page.click('#closeInfo');
+    const splitters=page.locator('#monitor .split');
+    const jobDivider=splitters.nth(5);
+    assert.ok(!await jobDivider.isVisible());
+    async function dragSplit(index,selector,dx,dy=0) {
+      const node=splitters.nth(index);
+      const first=await page.locator(selector).boundingBox();
+      const r=await node.boundingBox();
+      const x=r.x+r.width/2,y=r.y+r.height/2;
+      await page.mouse.move(x,y);
+      await page.mouse.down();
+      await page.mouse.move(x+dx,y+dy,{steps:5});
+      await page.mouse.up();
+      await page.waitForTimeout(120);
+      const second=await page.locator(selector).boundingBox();
+      assert.ok(Math.abs(dy ? second.height-first.height : second.width-first.width)>20,'resize '+selector);
+      assert.ok(await page.evaluate(()=>!!localStorage.getItem(splitKey)));
+      await node.dblclick();
+      await page.waitForTimeout(100);
+      const restored=await page.locator(selector).boundingBox();
+      assert.ok(Math.abs(restored.width-first.width)<2 && Math.abs(restored.height-first.height)<2,'reset '+selector);
+    }
+    const leftHandle=splitters.first();
+    const leftWidth=async()=> (await page.locator('#jobPanel').boundingBox()).width;
+    const initialWidth=await leftWidth();
+    await leftHandle.press('ArrowLeft');
+    assert.ok(await leftWidth()<initialWidth-15);
+    await page.evaluate(()=>{monitorGrid.style.removeProperty('--left');configureSplits(true);scheduleFit();});
+    await page.waitForTimeout(120);
+    assert.ok(await leftWidth()<initialWidth-15);
+    await leftHandle.press('Home');
+    assert.ok(Math.abs(await leftWidth()-initialWidth)<2);
+    await dragSplit(0,'#jobPanel',-54);
+    await dragSplit(1,'#printerTools',-42);
+    await dragSplit(4,'#camera',0,-55);
+    const filesHeight=async()=> (await page.locator('#quickFiles').boundingBox()).height;
+    const originalHeight=await filesHeight();
+    await page.click('#cameraFold');
+    assert.ok(await filesHeight()>originalHeight+100);
+    await page.click('#cameraFold');
+    await page.waitForTimeout(120);
+    {
+      const originalStatus=status;
+      status=fixture('Adventurer 5M','5m','PRINTING');
+      status.cameraUrl=printerStream;
+      status.percent=0;
+      status.elapsed=0;
+      status.layer=0;
+      status.layerTotal=194;
+      await poll();
+      await page.evaluate(()=>refreshFiles());
+      await poll();
+      await page.waitForSelector('#zoomModel');
+      assert.ok(await page.evaluate(()=>modelCanvas.height<modelCanvas.width && modelCanvas.width>=400));
+      await page.waitForTimeout(120);
+      await dragSplit(2,'#zoomModel',46);
+      await dragSplit(3,'#job .jobs-printer-heading',-45);
+      await dragSplit(5,'#job',0,72);
+      const jobHeight=async()=> (await page.locator('#job').boundingBox()).height;
+      const automatic=await jobHeight();
+      await jobDivider.press('ArrowDown');
+      await page.waitForTimeout(100);
+      assert.ok(await jobHeight()>automatic+10);
+      await page.evaluate(()=>{monitorGrid.style.removeProperty('--job-height');configureSplits(true);scheduleFit();});
+      await page.waitForTimeout(100);
+      assert.ok(await jobHeight()>automatic+10);
+      await jobDivider.press('Home');
+      assert.ok(Math.abs(await jobHeight()-automatic)<2);
+      for (const width of [1680,1280,375]) {
+        await page.setViewportSize({width,height:900});
+        await page.evaluate(()=>{for(const id of ['jobFile','openJob'])el(id).textContent='Camera_5M_V3_PETG_17m12s.gcode.3mf';});
+        const box=await page.locator('#zoomModel').boundingBox();
+        assert.ok(box.width>75 && box.height>=80);
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await capture('job-'+width);
+        assert.equal(await jobDivider.isVisible(),width>=821);
+        if (process.env.FF_CONTEXT_SHOTS) await page.locator('#job').screenshot({
+          path:path.join(process.env.FF_CONTEXT_SHOTS,'card-'+width+'.png')
+        });
+      }
+      await page.setViewportSize({width:1530,height:1010});
+      await page.click('#zoomModel');
+      await page.waitForSelector('#modelViewer[open] canvas');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#job canvas');
+      status=originalStatus;
+      await poll();
+      assert.ok(!await visible('zoomModel'));
+    }
+    await page.click('#quickView');
+    assert.ok(!await page.locator('#quickGrid[data-list]').count());
+    await page.click('#quickView');
+    assert.equal(await page.locator('#quickGrid button').count(),fileCount);
+    assert.ok(await page.evaluate(()=>el('quickGrid').scrollHeight>el('quickGrid').clientHeight));
+    await page.focus('#quickGrid');
+    await page.keyboard.press('End');
+    await page.waitForFunction(()=>{const n=el('quickGrid');return n.scrollHeight-n.clientHeight-n.scrollTop<2;},null,{timeout:3000});
+    await page.click('#quickGrid button:last-child');
+    assert.ok(await visible('fileDock'));
+    assert.ok(await page.evaluate(()=>selectedCatalogFile?.id===files.at(-1).id));
+    await page.keyboard.press('Escape');
+    await page.click('#jobFiles');
+    await page.waitForSelector('#fileDock #files button');
+    assert.equal(await page.locator('#fileDock #files button').count(),fileCount);
+    assert.ok(!await visible('pager'));
+    assert.ok(await page.evaluate(()=>fileDock.matches(':modal') && !el('monitor').dataset.focus));
+    assert.match(await page.innerText('#catalogPrinter'),/192[.]0[.]2[.]31/);
+    await page.evaluate(()=>{el('files').scrollTop=0;});
+    await capture('three-list');
+    assert.equal(await page.locator('#fileDock #files[data-list]').count(),1);
+    await page.fill('#search','Part 1');
+    await page.locator('#files button').first().click();
+    const picked=await page.evaluate(()=>selectedCatalogFile.id);
+    await page.click('#fileView');
+    assert.equal(await page.evaluate(()=>selectedCatalogFile.id),picked);
+    assert.equal(await page.inputValue('#search'),'Part 1');
+    await page.fill('#search','');
+    await page.waitForTimeout(150);
+    await capture('three-grid');
+    assert.ok(await page.evaluate(()=>el('files').clientHeight>fileDock.clientHeight*.55 &&
+      el('printSelected').getBoundingClientRect().bottom<=fileDock.getBoundingClientRect().bottom));
+    await page.click('#printSelected');
+    await page.waitForSelector('#printDialog[open]');
+    await page.keyboard.press('Escape');
+    assert.ok(await visible('fileDock'));
+    await page.click('#closeCatalog');
+    assert.equal(await visible('fileDock'),false);
+    assert.equal(await page.locator('#cameraImage').getAttribute('src'),streamBefore);
+    await page.click('#printerLinks button');
+    await page.waitForSelector('#infoDialog[open]');
+    assert.match(await page.innerText('#infoBody'),/TEST_SENSOR/);
+    status.sensors={};
+    await page.click('#closeInfo');
+    await page.click('#jobFiles');
+    await page.mouse.click(5,5);
+    assert.equal(await visible('fileDock'),false);
+    await page.click('#jobFiles');
+    await page.keyboard.press('Escape');
+    assert.equal(await visible('fileDock'),false);
+    for(const width of [1280,1024,760,375]){
+      await page.setViewportSize({width,height:820});
+      await page.waitForTimeout(130);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'adaptive overflow '+width);
+      const columns=await page.evaluate(()=>new Set(['camera','readingsPanel','manualPanel'].map(id=>
+        Math.round(el(id).getBoundingClientRect().left))).size);
+      assert.equal(columns,width>=1170?3:width>820?2:1,'adaptive columns '+width);
+    }
+    await page.setViewportSize({width:1366,height:850});
+    await page.click('#editWorkspace');
+    assert.ok(await page.isChecked('#adaptiveLayout'));
+    await page.uncheck('#adaptiveLayout');
+    await page.click('#workspaceSave');
+    await page.click('#cameraOpen');
+    await page.click('#cameraStop');
+    await page.click('#cameraSettingsClose');
+    await poll();
+    assert.ok(!await visible('cameraImage'));
+    await page.evaluate(()=>{
+      display.previews=false;
+      nativePage.hidden=true;
+      cameraOnPrint.checked=true;
+      localStorage.setItem(onPrintKey,'1');
+      renderFiles();
+    });
+    status.fan=null;
+    await poll();
     assert.equal(await page.inputValue('#cameraMode'),'auto');
     assert.equal(await page.evaluate(()=>jobCameraSource({current:true,host:selectedPrinter,cameraUrl:reportedCameraSource})),printerStream);
     assert.equal(await page.evaluate(()=>el('files-section').open),false);
     assert.match(await page.innerText('#filesSummary'),/150/);
     const warning = page.locator('#deviceNotice');
-    assert.match(await warning.innerText(),/192\.0\.2\.31[\s\S]*192\.0\.2\.45/);
+    assert.equal(await page.locator('#job #monitorAddress').innerText(),host);
+    assert.match(await warning.innerText(),/192\.0\.2\.45/);
+    assert.equal(await page.locator('#job #deviceNotice').count(),1);
     await warning.locator('button').click();
     assert.match(await page.innerText('#infoBody'),/Wi-Fi/);
     assert.ok(!(await page.innerText('#infoBody')).includes('\\n'));
@@ -370,13 +656,56 @@ async function main(){
     await poll();
     await page.locator('#bedLabel').click();
     await layout('classic');
-    assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.mc-level')).maskImage.includes('image/png')),true);
+    assert.equal(await page.locator('#job #deviceNotice').count(),0);
+    assert.ok((await page.innerText('#deviceNotice')).includes(destination));
+    assert.equal(await page.locator('#job .printer-info').count(),0);
+    assert.equal(await page.locator('.jog-nozzle,.z-plate').count(),0);
     assert.equal(await visible('bedTempForm'),false);
     assert.equal(await page.locator('#bedSetButton svg').isVisible(),false);
     await page.locator('#bedSetButton').click();
     assert.ok(await visible('bedTempDialog'));
-    await page.locator('#dismissBedTemp').click();
+    await page.fill('#bedTempInput','57');
+    status.bed=44;
+    status.bedTarget=65;
+    await poll();
+    assert.match(await page.innerText('#bedTempCurrent'),/44.*65/);
+    assert.equal(await page.inputValue('#bedTempInput'),'57');
+    offline=true;
+    await poll();
+    assert.doesNotMatch(await page.getAttribute('#status','title'),/Creator 5|CheckCode/);
+    assert.doesNotMatch(await page.innerText('#bedTempCurrent'),/44|65/);
+    for(const selector of ['#bedTempInput','#applyBedTemp','#bedTempOff','#bedPresets button:first-child','#heatTarget','#manualTimer','#jogStep input:first-of-type'])
+      assert.ok(await page.locator(selector).first().isDisabled(),selector);
+    offline=false;
+    await poll();
+    assert.equal(await page.inputValue('#bedTempInput'),'57');
+    assert.ok(await page.locator('#applyBedTemp').isEnabled());
+    assert.ok(await page.locator('#heatTarget').isEnabled());
+    status.bedControl.canHeat=false;
+    await poll();
+    assert.ok(await page.locator('#applyBedTemp').isDisabled());
+    assert.ok(await page.locator('#bedTempOff').isEnabled());
+    status.bedControl.canHeat=true;
+    status.bed=25;
+    status.bedTarget=0;
+    await page.evaluate(()=>{el('manualTimer').value='30'; el('manualTimer').onchange();});
+    status.info.serial='TEST654321';
+    await poll();
+    assert.ok(!await visible('bedTempDialog'));
+    assert.equal(await page.inputValue('#manualTimer'),'0');
+    status.info.serial='TEST123456';
+    await poll();
+    assert.deepEqual(transfers,[]);
+    await page.click('#cameraOpen');
+    assert.equal(await page.inputValue('#cameraUrl'),printerStream);
+    await page.click('#cameraStart');
+    await page.waitForFunction(()=>!cameraImage.hidden);
+    await page.click('#cameraStop');
+    assert.equal(await page.evaluate(()=>localStorage.getItem(resumeKey)),'0');
+    await page.click('#cameraSettingsClose');
     await layout('camera');
+    await poll();
+    assert.equal(await page.evaluate(()=>directCameraSource),'');
     await page.locator('#bedLabel').click();
     await page.click('#heatTarget');
     assert.ok(await visible('nozzlePresets') && !await visible('bedPresets'));
@@ -564,8 +893,23 @@ async function main(){
     await page.locator('#nozzleLabel').click();
     await page.locator('#bedLabel').click();
     const pad=page.locator('.jog-pad'), plus=pad.locator('[data-jog="x+"]');
+    let classicMasks;
     for (const mode of ['classic','camera']) {
       await layout(mode);
+      const masks=await page.evaluate(async()=>{
+        const mask=(sel,pseudo)=>getComputedStyle(document.querySelector(sel),pseudo).maskImage;
+        const urls=[mask('.jog-pad','::after'),mask('.z-row .motion-buttons','::before'),
+          ...['level','shaper','clear','up'].map(name=>mask('.mc-'+name)),mask('#settingsButton','::before')];
+        for (const url of new Set(urls)) {
+          if (!url.includes('data:image/svg+xml')) throw Error('Missing SVG mask: '+url);
+          const image=new Image();
+          image.src=url.slice(5,-2);
+          await image.decode();
+        }
+        return urls;
+      });
+      if (mode==='classic') classicMasks=masks;
+      else assert.deepEqual(masks,classicMasks);
       await page.locator('#jogStep input[value="10"]').check({force:true});
       assert.ok(await plus.isDisabled());
       assert.match(await plus.getAttribute('title'),/X\+ ≤ 3 mm/);
@@ -674,6 +1018,8 @@ async function main(){
     await poll();await settle();
     await openEditor();
     await page.click('#workspaceReset');
+    assert.ok(await page.isChecked('#adaptiveLayout'));
+    await page.uncheck('#adaptiveLayout');
     await saveLayout();
     await openEditor();
     await page.dragAndDrop('[data-item="readings"] strong','[data-item="camera"]',{targetPosition:{x:12,y:4}});
@@ -750,6 +1096,8 @@ async function main(){
     assert.ok(await visible('monitorIssue'));
     await openEditor();
     await page.click('#workspaceReset');
+    assert.ok(await page.isChecked('#adaptiveLayout'));
+    await page.uncheck('#adaptiveLayout');
     await saveLayout();
     assert.equal(await panelSide('readingsPanel'),'printerTools');
     assert.equal(await panelSide('files-section'),'jobPanel');

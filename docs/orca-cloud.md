@@ -2,11 +2,11 @@ Monitor FlashForge prints in OrcaSlicer’s **Printer** tab. See progress, time 
 
 **Windows x64 · OrcaSlicer 2.5.0 or later · Local network**
 
-**New in 1.19** · Save a different layout for each printer. Choose **Settings → Appearance → Interface layout → Modern**, save, then open **Customize monitor** next to Settings. Classic remains the default.
+**New in 1.20** · The Modern monitor adapts to the window width. During a print, drag below the job card to resize it. Double-click to reset. Scroll through all printer files below the camera or expand the panel to search.
 
 ![Modern monitor with live video and expanded temperature graphs](orca-cloud/01-monitor.png)
 
-Drag blocks between columns, hide unused controls or resize the columns. Active print controls and alerts stay available.
+Choose **Settings → Appearance → Interface layout → Modern** and save. Open **Customize monitor** to move or hide blocks for each printer. Classic remains the default.
 
 ![Customize monitor for one printer](orca-cloud/07-workspace.png)
 

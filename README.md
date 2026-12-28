@@ -18,7 +18,8 @@ Monitor your FlashForge printers from OrcaSlicer’s **Printer** tab. Follow a j
 ## Customize your monitor
 
 Select **Settings → Appearance → Interface layout → Modern** and save.
-Open **Customize monitor** next to Settings. Drag blocks, hide unused ones and resize the columns.
+In Adaptive layout, drag between columns or below an active job to resize them. Double-click to reset.
+Open **Customize monitor** next to Settings to move or hide blocks.
 Each printer keeps its own layout on this computer. Classic remains the default.
 
 [See the layout editor](docs/settings.md#customize-monitor) · [Connect a camera](docs/camera.md)

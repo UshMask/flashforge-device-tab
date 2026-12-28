@@ -23,13 +23,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install build tools
+        run: npm ci --prefix tools --ignore-scripts --no-audit --no-fund
       - name: Build single-file release and run unit tests
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p verified
           cp -r tests verified/tests
-          python tools/build_release.py flashforge_device_tab.py verified/flashforge_device_tab.py
+          python tools/build_release.py flashforge_device_tab.py verified/flashforge_device_tab.py --optimized --sizes
           python -B -m unittest discover -s verified/tests
       - name: Check panel regressions
         run: node --test verified/tests/panel-regressions.test.cjs verified/tests/ux-fixes.test.cjs

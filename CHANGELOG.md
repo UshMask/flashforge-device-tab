@@ -1,5 +1,13 @@
 ﻿# Changelog
 
+## 1.20.0
+
+- Modern adapts to the window width. During a print, drag the lower edge of the job card to change its height. Double-click to reset. Sizes are saved per printer.
+- Select the printer in the job card and check where OrcaSlicer will send the file. The monitor stays available when the addresses differ.
+- Scroll through all printer files below the camera in grid or list view. Expand the panel to search or select a file. Press Esc to return.
+- Fold or expand panels using the controls on the right. Classic keeps its layout and shares the updated icons.
+- Improved translations and reduced the download to about 863 KB while retaining all languages.
+
 ## 1.19.1
 
 - Modern keeps familiar control panels in place when the printer goes offline. Controls stay disabled until fresh printer data confirms which actions are available.

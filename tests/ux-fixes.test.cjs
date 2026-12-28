@@ -126,3 +126,51 @@ test('snapshot uses only the displayed printer source or a managed frame and sur
   assert.equal(requests, 1);
   assert.equal(el('snapshotError').textContent, '');
 });
+
+test('monitor resolves saved devices without changing the send destination', () => {
+  const c = panel(['function resolveMonitor(', 'function initialMonitor()']);
+  const fleet=['a','b'];
+  assert.equal(c.resolveMonitor(fleet,'b',true,null,'a'),'b');
+  assert.equal(c.resolveMonitor(fleet,'b',true,'a','b'),'a');
+  assert.equal(c.resolveMonitor(fleet,'b',false,null,'a'),'a');
+  assert.equal(c.resolveMonitor(fleet,'old',true,null,'b'),'b');
+  assert.equal(c.resolveMonitor(fleet,'',true,null,'retired'),'a');
+  // A stale action link must fail on the server instead of targeting another device.
+  assert.equal(c.resolveMonitor(fleet,'b',true,'removed','a'),'removed');
+});
+
+test('manual selection stays put until a new profile and no pending command', () => {
+  const c = panel(['function followDestination(', 'const setupTab =']);
+  const opened = [];
+  Object.assign(c,{observedProfile:'one',display:{followProfile:true},fileUploadBusy:false,
+    manualPending:false,document:{querySelector:()=>null},printerPage:host=>new URL('http://localhost/'+host)});
+  c.location.replace = url=>opened.push(url.pathname);
+  const data={profile:{key:'one',host:'a'},printers:[{host:'a'},{host:'b',current:true}]};
+  assert.equal(c.followDestination(data),false);
+  data.profile.key='two';
+  c.manualPending=true;
+  assert.equal(c.followDestination(data),false);
+  c.manualPending=false;
+  assert.equal(c.followDestination(data),true);
+  c.display.followProfile=false;
+  data.profile.key='three';
+  assert.equal(c.followDestination(data),false);
+  assert.deepEqual(opened,['/a']);
+});
+
+test('serial move copies layout only, with no overwrite and no credential or URL reuse', () => {
+  const c = panel(['function rememberDeviceLayout(', 'function workspaceDevice()']);
+  c.localStorage={getItem(k){return this[k]??null},setItem(k,v){this[k]=v}};
+  const store=c.localStorage;
+  store['ff-workspace:1:a']='layout';
+  store['ff-camera-layout:a:manualPanel']='closed';
+  store['ff-camera-layout:b:manualPanel']='open';
+  store['ff-controls:1:a']='old';
+  c.rememberDeviceLayout({host:'a',device:'serial'});
+  c.rememberDeviceLayout({host:'b',device:'serial'});
+  assert.equal(store['ff-workspace:1:b'],'layout');
+  assert.equal(store['ff-camera-layout:b:manualPanel'],'open');
+  assert.equal(store['ff-controls:1:b'],undefined);
+  c.rememberDeviceLayout({host:'c',device:'other'});
+  assert.equal(store['ff-workspace:1:c'],undefined);
+});

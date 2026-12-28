@@ -10,6 +10,8 @@ Select a FlashForge profile and open **Printer**. If the original page appears, 
 
 Check the local network and IP address. Run **Settings → Connection → Setup wizard → Check connection**. See [credentials by model](connection.md#credentials-by-model).
 
+If OrcaSlicer asks for network access after an update, allow the saved printer. The monitor retries once after a short delay. Choose **Check connection** to retry manually.
+
 The monitor's connection report shows available readings, controls, light and
 camera information. A reported camera URL alone cannot confirm video playback.
 Review the report before copying it. It omits network addresses, CheckCodes,
