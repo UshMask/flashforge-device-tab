@@ -1,10 +1,14 @@
 # FlashForge Device Tab
 
-Monitor your FlashForge printers from OrcaSlicer’s **Printer** tab. Follow a job, check temperatures and watch the camera without switching apps.
+Watch the camera, track temperatures and control supported FlashForge printers from OrcaSlicer’s **Printer** tab. No FlashForge cloud account required.
 
 **Windows x64 · OrcaSlicer 2.5.0 or later · Local network**
 
 [Get it on Orca Cloud](https://cloud.orcaslicer.com/p/32eab7181ea9) · [Download the plugin](https://github.com/UshMask/flashforge-device-tab/releases/latest/download/flashforge_device_tab.py) · [Release notes](CHANGELOG.md)
+
+[![Modern monitor with camera, printer files, readings and manual controls](docs/orca-cloud/01-monitor.png)](docs/orca-cloud/01-monitor.png)
+
+*Shown in Modern. Classic is the default.*
 
 ## Quick start
 
@@ -13,14 +17,15 @@ Monitor your FlashForge printers from OrcaSlicer’s **Printer** tab. Follow a j
 3. In the wizard, select **Find printers** or enter the printer’s IPv4 address. Click **Check connection** and supply the credentials your model needs.
 4. Choose **Show in the Printer tab** and save. Restart OrcaSlicer if prompted. Use **Check camera** to verify the stream.
 
-[![Monitor with camera and temperature chart](docs/orca-cloud/01-monitor.png)](docs/orca-cloud/01-monitor.png)
-
 ## Customize your monitor
 
-Select **Settings → Appearance → Interface layout → Modern** and save.
-In Adaptive layout, drag between columns or below an active job to resize them. Double-click to reset.
-Open **Customize monitor** next to Settings to move or hide blocks.
-Each printer keeps its own layout on this computer. Classic remains the default.
+Choose **Settings → Appearance → Interface layout → Modern** and save.
+
+- **Resize** · Drag between columns or below the camera. During a print, drag the bottom of the job card to enlarge the preview. Double-click a divider to reset it.
+- **Rearrange** · Open **Customize monitor** and turn off **Adaptive layout** to move or hide blocks. Each printer remembers its layout on this computer.
+- **Browse files** · Scroll through the grid or list below the camera. Expand [Printer Files](docs/orca-cloud/09-files.png) to search and select a file. Press **Esc** to return.
+
+[![Enlarged job card with preview, progress and selected printer](docs/orca-cloud/08-resize.png)](docs/orca-cloud/08-resize.png)
 
 [See the layout editor](docs/settings.md#customize-monitor) · [Connect a camera](docs/camera.md)
 

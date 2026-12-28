@@ -2,13 +2,17 @@ Monitor FlashForge prints in OrcaSlicer’s **Printer** tab. See progress, time 
 
 **Windows x64 · OrcaSlicer 2.5.0 or later · Local network**
 
-**New in 1.20** · The Modern monitor adapts to the window width. During a print, drag below the job card to resize it. Double-click to reset. Scroll through all printer files below the camera or expand the panel to search.
+![Modern monitor with camera, readings and manual controls](orca-cloud/01-monitor.png)
 
-![Modern monitor with live video and expanded temperature graphs](orca-cloud/01-monitor.png)
+## Set up the Modern monitor
 
-Choose **Settings → Appearance → Interface layout → Modern** and save. Open **Customize monitor** to move or hide blocks for each printer. Classic remains the default.
+Choose **Settings → Appearance → Interface layout → Modern** and save. Classic is the default.
 
-![Customize monitor for one printer](orca-cloud/07-workspace.png)
+- Drag between columns or below the camera to resize panels. Double-click a divider to reset it. Sizes are saved per printer.
+- During a print, drag the bottom of the job card to enlarge the preview. Select the printer name to switch monitors.
+- Browse files below the camera in grid or list view. Expand **Printer Files** to search and select a file. Press **Esc** to return.
+
+![Enlarged print job with preview and printer selection](orca-cloud/08-resize.png)
 
 ## Connect your printer
 
@@ -22,11 +26,11 @@ Choose **Settings → Appearance → Interface layout → Modern** and save. Ope
 
 In Modern, expand a reading to inspect its graph. Use **Manual control** to set supported heater targets while idle. Bed heating is experimental and tested with simulators only.
 
-## Already configured?
+## Add another printer
 
 Open **Settings → Connection → Setup wizard** to add or check a printer. Change tabs under **Settings → Monitor → Tab placement**.
 
-![Tab placement and temperature settings](orca-cloud/06-monitor-settings.png)
+![All printers with job progress and camera](orca-cloud/02-all-printers.png)
 
 ## Security and destination notes
 

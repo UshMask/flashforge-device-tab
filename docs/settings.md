@@ -19,6 +19,8 @@ always leaves room for controls. Double-click a gap to restore its default.
 You can also tab to a divider and use the arrow keys or Home. Proportions are
 saved for each printer and adapt to the window size.
 
+![Job card after dragging its lower edge](orca-cloud/08-resize.png)
+
 The small lines beside nozzle and bed show the last three minutes of readings.
 
 The job card shows the printer name, status and address. Select the name to
