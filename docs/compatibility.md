@@ -4,7 +4,7 @@
 
 ## Bed temperature
 
-On an idle printer, check the printer name and address. In Modern, choose a bed target in **Manual control** and select **Heat** or **Off**. In Classic, select the bed reading and use **Apply** or **Turn off**.
+On an idle printer, check the printer name and address. Choose a bed target in **Manual control** and select **Heat** or **Off**.
 
 The plugin accepts 30–100 °C on Adventurer 5M / 5M Pro and AD5X, and 30–110 °C on Creator 5 / 5 Pro. It requires authenticated readings. If the result is unconfirmed, check the bed, nozzle and chamber targets on the printer before retrying. This feature has only been tested with simulators.
 
@@ -15,7 +15,7 @@ The plugin accepts 30–100 °C on Adventurer 5M / 5M Pro and AD5X, and 30–110
 | Printer | Commands in the manual panel |
 | --- | --- |
 | Adventurer 3, 3 Lite, 3 Pro, 3 Pro 2, 4, 4 Pro and 4 Lite | Home, XYZ jogs (1 or 10 mm) via TCP. |
-| Adventurer 5M and 5M Pro | Home, XYZ jogs, nozzle target (180–280 °C in 1 °C steps in Modern, 20 °C steps in Classic, or off), and 10 mm feed/retract at a measured 180 °C or higher via TCP with authenticated telemetry. Level bed, input shaper and the firmware-reported shutdown timer via HTTP. |
+| Adventurer 5M and 5M Pro | Home, XYZ jogs, nozzle target (180–280 °C in 1 °C steps, or off), and 10 mm feed/retract at a measured 180 °C or higher via TCP with authenticated telemetry. Level bed, input shaper and the firmware-reported shutdown timer via HTTP. |
 | AD5X | Level bed, input shaper and the reported shutdown timer. Home, XYZ jogs, feed/retract and error clearing require firmware 1.1.6 or later and any applicable capability reported by the printer. |
 | Creator 5 and Creator 5 Pro | Level bed, input shaper and the firmware-reported shutdown timer via HTTP. Stock firmware has no manual motion or extrusion API. |
 
@@ -50,8 +50,8 @@ unavailable, the panel stays open and commands are disabled until fresh readings
 
 Creator stock firmware returns file names and serves thumbnails separately. It
 does not report the active tool, TCP endstops, or per-file material and time
-estimates. In Modern, select a nozzle to see its graph under T1–T4. Expand
-the bed or Pro chamber separately. Classic keeps the combined temperature panel.
+estimates. Select a nozzle to see its graph under T1–T4. Expand
+the bed or Pro chamber separately.
 
 ### Repeat a Creator print
 

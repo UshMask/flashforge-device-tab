@@ -15,7 +15,19 @@ Open **FlashForge Device Tab** from Speed Dial when you have no matching
 FlashForge profile selected. With a printer already configured, the setup
 window lets you change the tab placement.
 
-[![Printer connection settings with a sample address](orca-cloud/05-connect-printer.png)](orca-cloud/05-connect-printer.png)
+[![First setup in 24 seconds, from discovery to a camera check with sample data](orca-cloud/first-run.gif)](orca-cloud/first-run.gif)
+
+## When the printer changes IP
+
+Leave **Monitor** open. After repeated connection failures it can look for a
+known printer on the LAN. If exactly one new address matches the full serial
+number, select **New IP address** to review both addresses. Check the address
+on the printer, re-enter your CheckCode if previously configured, then
+**Check connection** and save. This updates the existing monitor entry.
+
+Check the send address separately in **Prepare → Printer → Wi-Fi**.
+If there is no unique match or discovery is blocked, select **Check connection**
+for details and edit the existing address under **Settings → Connection**.
 
 ## Credentials by model
 
@@ -30,11 +42,25 @@ window lets you change the tab placement.
 
 ## Discovery and bulk editing
 
-Open **Settings → Connection** and enter the printer address, optional display name, CheckCode
+Use the monitor’s **Settings → Connection** to manage printers. OrcaSlicer’s plugin
+configuration window only changes the language and tab placement.
+
+Enter the printer address, optional display name, CheckCode
 and serial number. **Find printers** can fill the model, address, and reported
 serial number for the 5M series, AD5X, and Creator 5 series on the local network.
+The search sends local FlashForge UDP requests (broadcast on 48899 and multicast
+on 19000). OrcaSlicer may ask separately for `255.255.255.255`, `225.0.0.9`
+and a lookup of your computer's own name to select network adapters. After
+allowing discovery, repeat the search. Manual IP entry works without these grants.
+Selecting an **Already added** result in Connection takes you to the
+existing address without creating a duplicate. Discovery does not verify credentials.
 **Check connection** tests the values in the form before saving. If discovery is
-unavailable, enter the address manually. **Edit as text** accepts one printer per line:
+unavailable, enter the address manually. Changing an existing address in the form
+clears its CheckCode and serial number. Check the new connection before saving.
+Each address can appear only once.
+
+**Edit as text** accepts one printer per line. Leave the masked code unchanged to
+keep it for the same address. Enter a new code when changing the address.
 
 ```
 192.168.1.50 | 1a2b3c4d | Adventurer 5M

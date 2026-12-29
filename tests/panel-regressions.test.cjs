@@ -14,7 +14,9 @@ function panelContext(values) {
   const document = {documentElement:{lang:'en'},
     getElementById:() => ({textContent:'{"messages":{},"states":{}}'})};
   const t = vm.runInNewContext(localization + '\nt', {document});
-  return vm.createContext({t, renderOperation(){}, observeMotion(){}, uiLocale:'en-US', jobReady:true, ...values});
+  const context = vm.createContext({t, renderOperation(){}, observeMotion(){}, uiLocale:'en-US', jobReady:true, ...values});
+  vm.runInContext(script.match(/function isModern\(\).*$/m)[0],context);
+  return context;
 }
 
 test('manual panel hides unavailable model controls and locks supported controls while busy', () => {

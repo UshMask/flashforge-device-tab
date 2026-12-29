@@ -16,6 +16,19 @@ The first-run wizard can fill an empty FlashForge host in a profile showing
 the setup page. Editing the monitored printers leaves an existing native
 print destination unchanged. To change it, edit the printer profile in OrcaSlicer.
 
+Older FlashForge profiles pointing to local ports `18765` or `18769` are updated
+when the plugin restores the monitor for that profile. These ports no longer
+redirect traffic. Replace old browser bookmarks with the current monitor link.
+
+## Local storage and camera privacy
+
+The monitor remembers a confirmed bed target in local browser storage using the
+printer serial number. Camera recording is opt-in. When enabled, it saves
+frames from all compatible Adventurer 5M and 5M Pro printer cameras to the
+plugin’s local history folder, even when the camera panel is closed. Review
+the [scope and storage limits](settings.md#local-time-lapses) before enabling it.
+Keep history, printer settings and recordings out of public support reports.
+
 ## Security
 
 - Manual commands require a fresh idle-state check on the selected printer.
@@ -26,5 +39,9 @@ print destination unchanged. To change it, edit the printer profile in OrcaSlice
 - Reads the active profile to identify the destination and preserve the original
   Device URL. Connection credentials come from the plugin's own settings.
 - Uses the local network for printer discovery and monitoring. A custom camera URL connects to the address you provide.
+- When a known printer becomes unreachable, the visible monitor can repeat local
+  discovery at most once every 90 seconds automatically. Discovery sends no
+  CheckCode. A serial match only suggests an address. Verify it on the printer
+  before entering credentials. The existing OrcaSlicer send address stays unchanged.
 - Serves one page on `127.0.0.1`, checks `Host`, `Origin` and `Sec-Fetch-Site`,
   refuses framing from other origins and sends `no-store`.

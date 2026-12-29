@@ -2,11 +2,18 @@ Monitor FlashForge prints in OrcaSlicer’s **Printer** tab. See progress, time 
 
 **Windows x64 · OrcaSlicer 2.5.0 or later · Local network**
 
-![Modern monitor with camera, readings and manual controls](orca-cloud/01-monitor.png)
+![Monitor with camera, readings and manual controls](orca-cloud/01-monitor.png)
 
-## Set up the Modern monitor
+## New in 1.21.0
 
-Choose **Settings → Appearance → Interface layout → Modern** and save. Classic is the default.
+- Keep 5M jobs together in History when a layer number briefly jumps. Existing records stay unchanged.
+- Choose **Settings → Print History → Record local time-lapses** to save frames from all supported Adventurer 5M and 5M Pro printer cameras while OrcaSlicer is running. Recording is off by default. [Camera and storage details](https://github.com/UshMask/flashforge-device-tab/blob/master/docs/settings.md#local-time-lapses)
+- See actual temperatures at a glance and reuse the last bed target confirmed by each printer. Select **Heat** to start heating.
+- Review suggested address changes when a known printer goes offline.
+
+![Temperature badges and manual controls on a simulated 5M](orca-cloud/04-manual-control.png)
+
+## Customize your monitor
 
 - Drag between columns or below the camera to resize panels. Double-click a divider to reset it. Sizes are saved per printer.
 - During a print, drag the bottom of the job card to enlarge the preview. Select the printer name to switch monitors.
@@ -20,11 +27,11 @@ Choose **Settings → Appearance → Interface layout → Modern** and save. Cla
 2. In the wizard, choose **Find printers** or enter the printer’s IPv4 address. Select **Check connection** and enter credentials if prompted.
 3. Choose **Show in the Printer tab** and save. Restart OrcaSlicer if prompted. Select **Check camera** to test video.
 
-![Setup wizard](orca-cloud/05-connect-printer.png)
+![First setup, from discovery to a camera check](orca-cloud/first-run.gif)
 
 **Adventurer 5M / 5M Pro** can show basic status with just an IP address. **Creator 5 / 5 Pro** require LAN-only mode, CheckCode and serial number. AD5X and older Adventurer models have different controls.
 
-In Modern, expand a reading to inspect its graph. Use **Manual control** to set supported heater targets while idle. Bed heating is experimental and tested with simulators only.
+Expand a reading to inspect its graph. Use **Manual control** to set supported heater targets while idle. Bed heating is experimental and tested with simulators only.
 
 ## Add another printer
 

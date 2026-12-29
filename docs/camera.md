@@ -2,7 +2,7 @@
 
 [Quick start](../README.md#quick-start)
 
-In **Modern**, choose **Watch** when the printer reports its camera address.
+Choose **Watch** when the printer reports its camera address.
 On a 5M with a USB camera, enable the camera on the printer and configure
 CheckCode in the plugin. **Printer camera · Auto** follows the current printer.
 Wait for a picture to confirm playback.
@@ -12,14 +12,11 @@ HTTP or HTTPS address and select **Connect**. This overrides automatic
 detection for this printer. Switching back to Auto keeps the custom address
 available. Older saved addresses ending in `:8080/?action=stream` start in Auto.
 
-In **Classic**, **Camera → Connect** uses the prefilled printer address.
-Type a different address to use an external camera, or clear the field to
-return to the detected source.
-
 In the monitor's **Camera** dialog, enable **Only during an active print**
 to start the configured stream during a job and stop it when the printer
-returns to idle. The preference is per printer. Camera playback in **All
-printers** has a separate setting.
+returns to idle. **All printers** respects this limit and **Disconnect** for
+each printer. Its own camera setting can further limit playback or turn it off
+for the whole grid.
 
 On **Creator 5 and Creator 5 Pro**, open **Camera → Connect** to view the built-in camera.
 **Save snapshot** downloads the displayed JPEG while video continues. Closing

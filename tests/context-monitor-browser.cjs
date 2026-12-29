@@ -633,6 +633,28 @@ async function main(){
     await page.locator('#applyBedTemp').click();
     await page.waitForFunction(()=>!bedPending);
     assert.deepEqual(transfers.splice(0),['bed/55']);
+    assert.equal(await page.locator('#bedPresets button[value="85"]').count(),1);
+    await page.click('#bedTempOff');
+    await page.waitForFunction(()=>!bedPending);
+    assert.deepEqual(transfers.splice(0),['bed/0']);
+    assert.equal(await page.evaluate(()=>idleBedPreset(30,100)),55);
+    actionReply={state:'Command accepted.',outcome:'unconfirmed'};
+    await page.fill('#bedTempInput','75');
+    await page.click('#applyBedTemp');
+    await page.waitForFunction(()=>!bedPending);
+    assert.deepEqual(transfers.splice(0),['bed/75']);
+    assert.equal(await page.evaluate(()=>idleBedPreset(30,100)),55);
+    actionReply={state:'Printer confirmed the bed target.',outcome:'confirmed'};
+    status.bed=55;
+    status.bedTarget=85;
+    await poll();
+    assert.equal(await page.getAttribute('#bedReading','data-thermal'),'up');
+    assert.equal(await page.getAttribute('.bed-label','data-thermal'),'up');
+    status.bedTarget=0;
+    await poll();
+    assert.equal(await page.getAttribute('#bedReading','data-thermal'),'residual');
+    status.bed=25;
+    await poll();
     await page.fill('#heatTarget','237');
     await page.evaluate(()=>{const timer=el('manualTimer');timer.value='30';timer.onchange();});
     status.info.serial='TEST654321';
@@ -654,6 +676,8 @@ async function main(){
     status=originalStatus;
     status.info.serial='TEST123456';
     await poll();
+    assert.equal(await page.inputValue('#bedTempInput'),'55');
+    assert.deepEqual(transfers,[]);
     await page.locator('#bedLabel').click();
     await layout('classic');
     assert.equal(await page.locator('#job #deviceNotice').count(),0);
@@ -719,8 +743,20 @@ async function main(){
       const before = selector => getComputedStyle(document.querySelector(selector),'::before');
       const mask = selector => before(selector).maskImage;
       for (const [label,heater] of [['#bedLabel','.bed-label'],['#nozzleLabel','.nozzle-label']]) {
+        // The icon follows the actual reading. Trend lines keep their series color.
+        const reading = document.querySelector(label.replace('Label',''));
+        const chart = document.querySelector(label.replace('Label','Trend'));
+        const swatch = document.createElement('span');
+        swatch.style.color = label === '#bedLabel' ? 'var(--bed-series)' : 'var(--blue)';
+        chart.parentNode.append(swatch);
+        const series = getComputedStyle(swatch).color;
+        swatch.remove();
+        if (getComputedStyle(chart).color !== series) throw Error('Trend color changed: '+label);
+        await Promise.all([label, heater].flatMap(sel => document.querySelector(sel)
+          .getAnimations().filter(a => a.transitionProperty === 'background-color').map(a => a.finished)));
         if (mask(label) !== mask(heater) || before(label).backgroundColor !== before(heater).backgroundColor
-          || before(label).backgroundColor !== getComputedStyle(document.querySelector(label.replace('Label','Trend'))).color)
+          || before(label).backgroundColor !== getComputedStyle(reading).color
+          || before(label).backgroundColor !== getComputedStyle(document.querySelector(heater+' small')).color)
           throw Error('Inconsistent heater symbol: '+label);
       }
       if (mask('#bedLabel') === mask('#nozzleLabel')) throw Error('Indistinguishable heaters');
@@ -1106,7 +1142,7 @@ async function main(){
     await openEditor();await capture('editor-narrow');
     assert.ok(await page.evaluate(()=>el('workspaceEditor').scrollWidth<=el('workspaceEditor').clientWidth));
     await page.click('#workspaceCancel');
-    await page.evaluate(()=>localStorage.setItem(workspaceKey(),JSON.stringify({columns:[['job','job'],['unknown']],width:200,hidden:[]})));
+    await page.evaluate(()=>saveMonitorPrefs({workspace:{columns:[['job','job'],['unknown']],width:200,hidden:[]}}));
     await reloadAt(host);
     assert.equal(await panelSide('readingsPanel'),'printerTools');
     assert.equal(await page.locator('#monitor #job').count(),1);

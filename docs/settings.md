@@ -2,11 +2,9 @@
 
 [Quick start](../README.md#quick-start)
 
-Choose **Settings → Appearance → Interface layout**. Classic is the default.
+## Adaptive layout
 
-## Choosing an interface layout
-
-**Classic** keeps the familiar dashboard. **Modern** defaults to **Adaptive layout**.
+To match these screenshots, open **Settings → Appearance → Compatibility** and select **Modern**.
 The monitor uses one, two or three columns depending on the window width.
 The job spans the top. On wide screens, the camera, materials and printer files
 are on the left, readings in the center and controls on the right. Fold the
@@ -43,7 +41,7 @@ To restore your custom arrangement, turn off **Customize monitor → Adaptive la
 and save. The choice is stored per printer.
 
 The button next to file search switches between list and grid without clearing the
-search or selected file. Modern opens a detected printer stream automatically
+search or selected file. The monitor opens a detected printer stream automatically
 when the camera is visible. **Disconnect** stops automatic viewing for that printer.
 Choose **Watch** to resume or **Only during an active print** to limit streaming.
 
@@ -53,7 +51,9 @@ Use the layout icon next to **Settings**. Drag a block by its name or use
 the arrows. The eye toggles visibility. The fold button sets the opening
 state for collapsible sections. Drag the divider or slider to resize columns.
 **Save** applies the layout to the selected printer on this computer.
-**Reset appearance** followed by **Save** restores the default layout.
+Reset here and save to restore this printer’s default blocks, folds and proportions.
+When the printer reports a unique serial number, its layout follows it to a new IP
+on this computer. Otherwise, the plugin uses the address.
 
 ![Customize monitor](orca-cloud/07-workspace.png)
 
@@ -73,6 +73,15 @@ On 5M and 5M Pro with TCP control, enter a whole number from 180 to 280 °C for 
 Focus the field to see presets. A preset fills the field. Enter moves focus to **Heat** without sending a command. **Off** switches off the
 selected heater. Available controls depend on the printer and firmware.
 
+When the bed is off, the editor can recall the last positive bed target confirmed
+by that printer. It uses the reported serial number to distinguish printers.
+A new printer defaults to 60 °C. Opening the monitor or changing presets never
+starts a heater. In Modern, the temperature badge reflects the actual reading.
+An up or down arrow shows which way it needs to move to reach the target.
+A check mark means the reading is within 2 °C of the target. A down arrow
+also marks residual heat above 38 °C with heating off. Always check the
+actual temperature before handling a print.
+
 **Manual control**, **Calibration** and **Auto shutdown** fold independently.
 The monitor remembers panel choices per printer, with separate camera, readings
 and file views for idle and active jobs. Manual controls lock during printing.
@@ -86,11 +95,11 @@ If the monitor and OrcaSlicer point to different printers, **Check destination**
 shows where to verify the address. Switching the monitor keeps OrcaSlicer's
 send profile unchanged.
 
-In **All printers**, Modern puts each printer on a card with a large camera
+**All printers** shows each printer on a card with a large camera
 or model preview, progress, time left and compact readings. The status filters,
 search, camera settings and job actions work in both layouts.
 
-In **Print History**, Modern shows the model, duration and outcome together.
+**Print History** shows the model, duration and outcome together.
 When available during a job, the plugin saves the printer's estimate in grams
 for the entire file. This estimate can exceed actual use for a cancelled job.
 Older records without an estimate show a dash.
@@ -100,7 +109,7 @@ OrcaSlicer**. The last option follows the system when the host does not
 report its theme. The former system-only preference now follows OrcaSlicer.
 
 FlashForge uses the built-in **Printer** tab for FlashForge profiles by default.
-**Follow the printer selected in Prepare** opens a matching saved printer by
+**Settings → Connection → Follow the printer selected in Prepare** opens a matching saved printer by
 default. Select another printer in the monitor or **All printers** to override
 it until the next profile change. Turn following off to keep your last choice.
 If the destination is missing or not listed, the monitor uses a saved printer.
@@ -108,18 +117,22 @@ Leave **Web UI** blank for automatic setup. Sending from OrcaSlicer still uses
 the profile address. Check the destination before sending.
 Choose the separate **FlashForge** tab in **Settings → Monitor → Tab placement**,
 save, then restart OrcaSlicer. **Reading charts** controls the graphs and
-visible temperature lines. Classic also offers shared or separate scales.
+visible temperature lines.
 
 [Monitor settings for temperature plots and readings](orca-cloud/06-monitor-settings.png)
 
 ## Preferences
 
-**Appearance → Export preferences** saves the interface style, camera display preferences,
-tab placement and notification choices as JSON. It excludes per-printer block arrangements, connection details,
-camera URLs and history. **Import preferences** loads the JSON into the
-settings form. Save to apply, or cancel to discard. Import never changes
-retention. **Reset appearance** restores display defaults while keeping
-printers, camera connections, history and part-removal rules.
+In **Printer Files**, **Automatic** sizes cards to the available space.
+**Show file previews** also controls previews in **Print History**.
+
+**Appearance → Export preferences** saves display, profile following, fleet camera mode,
+tab placement and notification choices as JSON. It excludes individual printer layouts,
+addresses, credentials, camera URLs and history. **Import preferences** fills the form.
+Save to apply or cancel to discard. Import leaves history retention unchanged.
+
+**Reset appearance** keeps your interface layout, printer selection rules, fleet camera mode
+and part-removal settings. Use **Customize monitor** to reset an individual printer’s layout.
 
 ## Notifications
 
@@ -173,10 +186,26 @@ reconnect. The 500-entry limit still applies. Fold **Totals** to hide the summar
 
 In **Settings → Print History**, **Save model previews** is on by default.
 The plugin tries to archive a unique matching model preview during a job.
-When no saved image exists, Modern can show a current catalog preview if the
+When no saved image exists, the monitor can show a current catalog preview if the
 file name is unique. Replacing that file can change this fallback image.
 **Photo at completion** is off by default. It requires a directly accessible
 stream reported by the printer at its own address and an observed completion.
 Manually supplied external URLs and managed Creator streams are excluded.
 The capture time appears with the photo. The local image archive shares a
 64 MiB limit across printers and removes the oldest images first.
+
+## Local time-lapses
+
+1. On an Adventurer 5M or 5M Pro, check that the printer reports its own camera stream on port 8080.
+2. Enable **Settings → Print History → Record local time-lapses** and save. This applies to **all connected compatible 5M and 5M Pro cameras**. It is off by default and independent of the live camera view.
+3. Keep OrcaSlicer open during the print. In **History**, select **Time-lapse** beside a recorded job. Reopen the recording to see newer frames.
+
+The plugin saves one JPEG about every 20 seconds during printing. Connection
+losses can leave gaps. Recording stops at 64 MiB per job. The separate 256 MiB
+recording budget removes the oldest recordings first. Turning recording off
+keeps existing frames. The player shows these frames locally and does not
+export an MP4.
+
+Use **History → Open video** to play an existing MP4 or WebM file on this
+computer. Playback depends on the system WebView and codec support. The file
+stays local and is not attached to the job.

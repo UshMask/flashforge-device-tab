@@ -6,11 +6,13 @@ Watch the camera, track temperatures and control supported FlashForge printers f
 
 [Get it on Orca Cloud](https://cloud.orcaslicer.com/p/32eab7181ea9) · [Download the plugin](https://github.com/UshMask/flashforge-device-tab/releases/latest/download/flashforge_device_tab.py) · [Release notes](CHANGELOG.md)
 
-[![Modern monitor with camera, printer files, readings and manual controls](docs/orca-cloud/01-monitor.png)](docs/orca-cloud/01-monitor.png)
+[![20-second tour of charts, resizing, printer files, the job preview, multiple printers and history](docs/orca-cloud/monitor-tour.gif)](docs/orca-cloud/monitor-tour.gif)
 
-*Shown in Modern. Classic is the default.*
+*20-second monitor tour · [Static screenshot](docs/orca-cloud/01-monitor.png)*
 
 ## Quick start
+
+[Watch first setup in 24 seconds](docs/orca-cloud/first-run.gif) · [If the printer changes IP](docs/connection.md#when-the-printer-changes-ip)
 
 1. Enable the plugin in OrcaSlicer. For a manual install, open **Plugins → Install from file** and select `flashforge_device_tab.py`.
 2. Connect your computer and printer to the same network. Select a FlashForge profile and open **Printer** (called **Device** in some versions). Without a matching profile, open **Speed Dial → FlashForge Device Tab**.
@@ -18,8 +20,6 @@ Watch the camera, track temperatures and control supported FlashForge printers f
 4. Choose **Show in the Printer tab** and save. Restart OrcaSlicer if prompted. Use **Check camera** to verify the stream.
 
 ## Customize your monitor
-
-Choose **Settings → Appearance → Interface layout → Modern** and save.
 
 - **Resize** · Drag between columns or below the camera. During a print, drag the bottom of the job card to enlarge the preview. Double-click a divider to reset it.
 - **Rearrange** · Open **Customize monitor** and turn off **Adaptive layout** to move or hide blocks. Each printer remembers its layout on this computer.
@@ -38,11 +38,18 @@ Choose **Settings → Appearance → Interface layout → Modern** and save.
 | AD5X | Material station monitoring and supported motion and calibration controls. |
 | Adventurer 3 / 4 families | Experimental motion controls on recognized models. |
 
-Features vary by firmware. On supported idle printers, set the bed target in **Manual control** (Modern) or select the bed reading (Classic). [Bed heating is experimental and tested with simulators only](docs/compatibility.md#bed-temperature).
+Features vary by firmware. On supported idle printers, set the bed target in **Manual control**. [Bed heating is experimental and tested with simulators only](docs/compatibility.md#bed-temperature).
+
+## New in 1.21.0
+
+- **History** keeps a 5M print together when the reported layer briefly jumps. Earlier records stay as they were.
+- **[Local time-lapses](docs/settings.md#local-time-lapses)** are available for the Adventurer 5M and 5M Pro. Enable recording in Print History settings or open an existing video from your computer.
+- **Manual control** remembers each printer’s last confirmed bed target. In Modern, temperature badges distinguish warming up, holding a target and cooling down.
+- **Connection** can suggest a new address when a known printer goes offline. Check the match before saving.
 
 ## During a print
 
-- In Modern, expand a reading and hover over the graph to see the exact time and value.
+- Expand a reading and hover over the graph to see the exact time and value.
 - Use **All printers** to compare jobs and cameras. Switching monitors leaves the existing OrcaSlicer print destination unchanged. Check the profile before sending a plate.
 - Pause, resume or cancel on supported printers. Review jobs recorded while OrcaSlicer was open and export filtered history to CSV.
 
@@ -78,14 +85,14 @@ Use **Settings → Monitor → Tab placement** and restart after changing tabs. 
 <details>
 <summary>Why is there no video?</summary>
 
-Choose **Watch** in Modern or **Camera → Connect** in Classic. Check for a frame even if the printer reports its camera address. [Camera guide](docs/camera.md)
+Choose **Watch** in the camera panel. Check for a frame even if the printer reports its camera address. [Camera guide](docs/camera.md)
 
 </details>
 
 <details>
 <summary>How do I get the layout in the screenshot?</summary>
 
-Choose **Settings → Appearance → Interface layout → Modern**. Classic is the default.
+Open **Settings → Appearance → Compatibility**, select **Modern** and save.
 
 </details>
 

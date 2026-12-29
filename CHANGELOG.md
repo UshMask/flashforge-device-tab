@@ -1,5 +1,18 @@
 ﻿# Changelog
 
+## 1.21.0
+
+- Fixed duplicate history entries on Adventurer 5M when the layer number briefly jumps or the printer reports the final layer during warm-up. Existing history is left intact.
+- In **Settings → Print History**, optionally record local time-lapses on connected Adventurer 5M and 5M Pro printers with a supported camera. Recording is off by default. **History → Open video** also plays local MP4 or WebM files when the system supports their codecs.
+- Modern now colors nozzle and bed readings by actual temperature. Arrows indicate heating or cooling, and a check mark indicates it is within 2 °C. Chart lines keep their usual colors.
+- Manual control remembers the last confirmed bed temperature per printer. Added an 85 °C preset and fixed presets closing too early in narrow panels. Heating still requires an explicit command.
+
+- The monitor can suggest a new IP after a connection loss. Review the match and check the connection before saving. OrcaSlicer’s existing print destination stays unchanged.
+- Manage printers in **Settings → Connection**. Editing an address clears the old credentials. Duplicate addresses are rejected, and the text editor masks saved CheckCodes.
+- Monitor blocks, panel sizes and file view follow printers identified by a unique reported serial number. Resetting appearance keeps printer selection and camera preferences.
+- **All printers** respects each camera’s automatic playback settings. File cards can size themselves to the window.
+- Saved printer pages on older local ports migrate when selected. Update external bookmarks to use port 18771.
+
 ## 1.20.0
 
 - Modern adapts to the window width. During a print, drag the lower edge of the job card to change its height. Double-click to reset. Sizes are saved per printer.

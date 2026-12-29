@@ -129,7 +129,7 @@ async function main() {
     profile={key:'three',host:a};
     await current(a);
     await page.click('#settingsButton');
-    await page.click('#settingsMonitorTab');
+    await page.click('#settingsPrintersTab');
     await page.uncheck('#followProfile');
     await page.click('#settingsSave');
     await page.waitForFunction(()=>display.followProfile===false);

@@ -82,7 +82,7 @@ def sliced_source():
 class FakePrinter:
     """A TCP console plus the HTTP /detail API of an Adventurer 5M."""
 
-    def __init__(self, tcp_port, api_port):
+    def __init__(self):
         self.files = ["/user/Fixture.3mf", "/user/Second.3mf"]
         self.state = "PRINTING"
         self.layer = (12, 200)
@@ -98,9 +98,9 @@ class FakePrinter:
         self.down = threading.Event()
         self.tcp = socket.socket()
         self.tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.tcp.bind(("127.0.0.1", tcp_port))
+        self.tcp.bind(("127.0.0.1", 0))
         self.tcp.listen(8)
-        self.http = ThreadingHTTPServer(("127.0.0.1", api_port), self.api_handler())
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), self.api_handler())
         threading.Thread(target=self.serve, daemon=True).start()
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
 
@@ -233,7 +233,8 @@ class ProtocolTests(unittest.TestCase):
         self.assertIn(b'name="gcodeFile"; filename="Test.gcode"', body)
         self.assertIn(content, body)
 
-    def test_discovery_decodes_flashforge_big_endian_and_deduplicates(self):
+    @patch.object(plugin.socket, "gethostbyname_ex", side_effect=OSError)
+    def test_discovery_decodes_flashforge_big_endian_and_deduplicates(self, lookup):
         packet = bytearray(276)
         packet[0x86:0x8a] = bytes.fromhex("2b710029")
         packet[0x92:0x98] = b"SN-C5P"
@@ -243,7 +244,34 @@ class ProtocolTests(unittest.TestCase):
                                          (packet, ("8.8.8.8", 48899)), (b"short", ("192.168.1.13", 48899)),
                                          socket.timeout()]
             self.assertEqual(plugin.discover_printers(), [{"host": "192.168.1.12", "name": "Creator 5 Pro", "serial": "SN-C5P"}])
-            sock.sendto.assert_called_once_with(b"\0", ("255.255.255.255", 48899))
+            sock.sendto.assert_any_call(b"\0", ("255.255.255.255", 48899))
+            sock.sendto.assert_any_call(b"\0", ("225.0.0.9", 19000))
+
+    def test_discovery_5m_multiple_adapters_and_extended_packet(self):
+        packet = bytearray(320)
+        packet[134:138] = bytes.fromhex("2b710023")
+        packet[146:152] = b"SN-5M1"
+        sender = ("192.168.3.15", 19000)
+        hosts = ["127.0.0.1", "8.8.8.8", "172.19.0.1", "192.168.3.6", "192.168.3.6"]
+        with patch.object(socket, "gethostbyname_ex", return_value=("pc", [], hosts)), patch.object(socket, "socket") as factory:
+            sock = factory.return_value.__enter__.return_value
+            sock.sendto.side_effect = [OSError(), OSError(), 1]
+            sock.recvfrom.side_effect = [(packet, sender), (packet[:280], sender), (packet[:319], ("192.168.3.16", 1)),
+                                         (bytes(320), ("192.168.3.17", 1)), socket.timeout()]
+            self.assertEqual(plugin.discover_printers(), [{"host": sender[0], "name": "Adventurer 5M", "serial": "SN-5M1"}])
+            self.assertEqual(sock.sendto.call_count, 3)
+            sock.setsockopt.assert_any_call(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("192.168.3.6"))
+            sock.setsockopt.assert_any_call(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+
+    @patch.object(plugin, "discovery_interfaces", return_value=[])
+    def test_discovery_partial_and_total_network_failure(self, interfaces):
+        with patch.object(socket, "socket") as factory:
+            sock = factory.return_value.__enter__.return_value
+            sock.sendto.side_effect = [1, PermissionError(), PermissionError(), PermissionError()]
+            sock.recvfrom.side_effect = socket.timeout()
+            self.assertEqual(plugin.discover_printers(), [])
+            with self.assertRaises(PermissionError):
+                plugin.discover_printers()
 
     def test_ifs_slots_are_ordered_and_missing_slots_stay_unknown(self):
         detail = {"matlStationInfo": {"slotCnt": 4, "currentSlot": 2, "slotInfos": [
@@ -551,11 +579,11 @@ class ServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.saved = (plugin.PORT, plugin.API_PORT, plugin.WEB_PORT, plugin.POLL_INTERVAL)
-        plugin.PORT = free_port()
-        plugin.API_PORT = free_port()
+        cls.printer = FakePrinter()
+        plugin.PORT = cls.printer.tcp.getsockname()[1]
+        plugin.API_PORT = cls.printer.http.server_port
         plugin.WEB_PORT = free_port()
         plugin.POLL_INTERVAL = 0.1
-        cls.printer = FakePrinter(plugin.PORT, plugin.API_PORT)
 
     @classmethod
     def tearDownClass(cls):
@@ -801,6 +829,16 @@ class ServerTests(unittest.TestCase):
             self.assertFalse(worker.is_alive())
         self.server.finish_upload("new.3mf")
 
+    def test_discovery_permission_is_not_an_empty_network(self):
+        headers = {"Origin": f"http://127.0.0.1:{plugin.WEB_PORT}", "X-FlashForge-Tab-Action": "discover"}
+        with patch.object(plugin, "discover_printers", side_effect=[PermissionError(), []]):
+            status, body, _ = request(plugin.WEB_PORT, self.url("discover"), "POST", headers)
+            self.assertEqual(status, 403)
+            self.assertEqual(json.loads(body)["errorKind"], "permission")
+            status, body, _ = request(plugin.WEB_PORT, self.url("discover"), "POST", headers)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["printers"], [])
+
     def test_discover_and_test_unsaved_printer_are_loopback_actions(self):
         origin = f"http://127.0.0.1:{plugin.WEB_PORT}"
         device = {"host": "192.168.1.12", "serial": "SN-C5P", "name": "Creator 5 Pro"}
@@ -813,6 +851,10 @@ class ServerTests(unittest.TestCase):
                                       {"Origin": origin, "X-FlashForge-Tab-Action": "discover"})
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(body)["printers"], [device])
+            status, body, _ = request(plugin.WEB_PORT, self.url("discover") + "?identity=1", "POST",
+                                      {"Origin": origin, "X-FlashForge-Tab-Action": "discover"})
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["printers"][0]["device"], plugin.history_identity({"info":device}))
         with patch.object(plugin.FlashForge, "status", return_value={"info": {"model": device["name"], "serial": device["serial"]}, "transport": "HTTP"}):
             status, body, _ = request(plugin.WEB_PORT, self.url("test-printer"), "POST",
                                       {"Origin": origin, "X-FlashForge-Tab-Action": "test-printer"},
@@ -902,6 +944,29 @@ class ServerTests(unittest.TestCase):
         payload["serial"] = "SN12345"
         code, data, _ = request(plugin.WEB_PORT, "/flashforge/test-printer", "POST", headers, json.dumps(payload))
         self.assertEqual(code, 200, data)
+
+    def test_move_search_only_after_repeated_loss_and_until_recovery(self):
+        host = "127.0.0.1"
+        monitor = self.server.monitors[host]
+        with self.server.printer_io(host):
+            live = self.server.fleet_payload(host)[0]
+            self.assertTrue(live["device"])
+            now = int(time.time())
+            with patch.object(monitor.adapter, "status", side_effect=plugin.PrinterUnreachable("TCP failure")):
+                monitor.sample(now)
+                self.assertFalse(self.server.fleet_payload(host)[0]["offlineSearch"])
+                monitor.sample(now + 5)
+                lost = self.server.fleet_payload(host)[0]
+                self.assertTrue(lost["offlineSearch"])
+                self.assertEqual(lost["savedDevice"], live["device"])
+                self.assertEqual(lost["lastSeen"], live["observedAt"])
+            with patch.object(monitor.adapter, "status", side_effect=plugin.PrinterAPIError("Check the CheckCode")):
+                monitor.sample(now + 10)
+                self.assertFalse(self.server.fleet_payload(host)[0]["offlineSearch"])
+            monitor.sample(now + 15)
+            restored = self.server.fleet_payload(host)[0]
+            self.assertNotIn("offlineSearch", restored)
+            self.assertEqual(restored["device"], live["device"])
 
     def test_permission_retry_is_delayed_and_bounded(self):
         monitor = self.server.monitors["127.0.0.1"]
@@ -1091,10 +1156,10 @@ class ServerTests(unittest.TestCase):
 
 class ManualTransportTests(unittest.TestCase):
     def setUp(self):
-        ports = patch.multiple(plugin, PORT=free_port(), API_PORT=free_port())
+        self.printer = FakePrinter()
+        ports = patch.multiple(plugin, PORT=self.printer.tcp.getsockname()[1], API_PORT=self.printer.http.server_port)
         ports.start()
         self.addCleanup(ports.stop)
-        self.printer = FakePrinter(plugin.PORT, plugin.API_PORT)
         self.addCleanup(self.printer.close)
         self.printer.state = "READY"
         self.printer.detail.update(status="ready", pid="0023")
@@ -2129,15 +2194,19 @@ class CreatorHTTPTests(unittest.TestCase):
 
     def test_missing_invalid_credentials_and_lan_mode(self):
         self.adapter.configure("abc01234", "")
-        with self.assertRaisesRegex(plugin.PrinterAPIError, "set the serial number and CheckCode"):
+        with self.assertRaisesRegex(plugin.PrinterAPIError, "set the serial number and CheckCode") as unavailable:
             self.adapter.status(False)
+        kind, hint = plugin.classify_connection_error(unavailable.exception)
+        self.assertEqual(kind, "unreachable")
+        self.assertNotIn("CheckCode", hint)
         self.assertEqual(self.calls, [])
         self.adapter.configure("abc01234", "wrong")
         with self.assertRaisesRegex(plugin.PrinterAPIError, "Check the printer serial number"):
             self.adapter.status(False)
         self.adapter.configure("wrong", "SN-C5P")
-        with self.assertRaisesRegex(plugin.PrinterAPIError, "Check the CheckCode"):
+        with self.assertRaisesRegex(plugin.PrinterAPIError, "Check the CheckCode") as rejected:
             self.adapter.status(False)
+        self.assertEqual(plugin.classify_connection_error(rejected.exception)[0], "auth")
         self.lan_only = False
         with self.assertRaisesRegex(plugin.PrinterAPIError, "Enable LAN-only mode"):
             self.adapter.status(False)
@@ -2260,7 +2329,7 @@ class SwitchViewTests(unittest.TestCase):
         self.service._stopping = threading.Event()
         self.service._view_refresh = threading.Event()
         self.service._server = SimpleNamespace(
-            settings_for=lambda: ("127.0.0.1", "code"),
+            first_host=lambda: "127.0.0.1",
             printers=lambda: [{"host": "127.0.0.1", "code": "code", "name": "Adventurer 5M"}],
             monitors={})
 
@@ -2274,7 +2343,7 @@ class SwitchViewTests(unittest.TestCase):
         self.assertEqual(self.service.execute()[0], "ok")
         self.assertEqual(self.transaction.values, {"print_host_webui": plugin.monitor_url("192.168.1.9")})
         self.assertEqual(self.preset.values["print_host"], "192.168.1.9")
-        self.assertEqual(self.service._server.settings_for()[0], "127.0.0.1")
+        self.assertEqual(self.service._server.first_host(), "127.0.0.1")
 
     def test_restore_inside_device_and_return_from_speed_dial(self):
         custom = "http://127.0.0.1:6080/ui"
@@ -2356,7 +2425,7 @@ class SwitchViewTests(unittest.TestCase):
 
     def test_first_printer_setup_can_open_without_a_profile_address(self):
         self.service._server.printers = lambda: []
-        self.service._server.settings_for = lambda: ("", "")
+        self.service._server.first_host = lambda: ""
         self.preset.values["print_host"] = ""
         self.service.restore_selected_view()
         url = self.preset.values["print_host_webui"]
@@ -2381,7 +2450,7 @@ class SwitchViewTests(unittest.TestCase):
         saved = []
         self.service.save_config = lambda value: saved.append(json.loads(value))
         self.service.apply_settings(placement="flashforge")
-        self.assertEqual(saved[0]["flashforge_host"], "127.0.0.1")
+        self.assertEqual(saved[0]["printers"][0]["host"], "127.0.0.1")
         self.assertEqual(saved[0]["placement"], "flashforge")
         with self.assertRaisesRegex(RuntimeError, "already configured"):
             self.service.apply_settings([{"host": "192.168.1.4"}], first=True)
@@ -2389,13 +2458,13 @@ class SwitchViewTests(unittest.TestCase):
 
     def test_first_setup_retries_the_same_save_after_a_placement_write_failure(self):
         self.config.clear()
-        self.service._server.settings_for = lambda: (self.config.get("flashforge_host", ""), "")
+        self.service._server.first_host = lambda: (self.config.get("printers") or [{}])[0].get("host", "")
         self.service.save_config = lambda value: self.config.update(json.loads(value))
         printers = [{"host": "192.168.1.4", "name": "Fixture"}]
         with patch.object(self.service, "write_next_placement", side_effect=PermissionError):
             with self.assertRaises(PermissionError):
                 self.service.apply_settings(printers, placement="flashforge", first=True)
-        self.assertEqual(self.config["flashforge_host"], "192.168.1.4")
+        self.assertEqual(self.config["printers"][0]["host"], "192.168.1.4")
         with self.assertRaisesRegex(RuntimeError, "already configured"):
             self.service.apply_settings([{"host": "192.168.1.5"}], placement="flashforge", first=True)
         with patch.object(self.service, "_point_device_tab") as open_view:
@@ -2589,8 +2658,8 @@ class SwitchViewTests(unittest.TestCase):
         self.assertEqual(self.preset.values["print_host_webui"], plugin.monitor_url("127.0.0.1"))
         self.assertEqual(self.transaction.values, {})
         saved = self.saved_config[0]
-        self.assertEqual(saved["flashforge_host"], "192.168.1.99")
-        self.assertEqual(saved["check_code"], "newcode")
+        self.assertNotIn("flashforge_host", saved)
+        self.assertNotIn("check_code", saved)
         self.assertEqual(saved["printers"], [{"host": "192.168.1.99", "code": "newcode",
                                               "name": "Second"}])
 
@@ -2603,17 +2672,24 @@ class SwitchViewTests(unittest.TestCase):
         self.preset.values.update(print_host=hosts[2], print_host_webui=plugin.monitor_url(hosts[2]))
         initial = self.preset.values.copy()
         self.service.save_config = lambda value: self.config.update(json.loads(value))
-        self.service._server.settings_for = lambda: (hosts[0], "")
+        self.service._server.first_host = lambda: hosts[0]
         self.service._server.printers = lambda: self.config["printers"]
         self.service.apply_settings([{"host": hosts[i]} for i in [1, 0, 2]])
         self.service.restore_selected_view()
         self.assertEqual(self.preset.values, initial)
         self.assertNotIn("print_host", self.transaction.values)
-        self.service._server.settings_for = lambda: ("", "")
+        self.service._server.first_host = lambda: ""
         self.preset.values["print_host_webui"] = plugin.monitor_url(plugin.SETUP_PAGE)
         self.service.apply_settings([{"host": hosts[0]}], first=True)
         self.assertEqual(self.preset.values["print_host"], hosts[2])
         self.assertNotIn("print_host", self.transaction.values)
+
+    def test_selected_old_profile_is_upgraded_without_changing_send_address(self):
+        for port in plugin.LEGACY_WEB_PORTS:
+            self.preset.values["print_host_webui"] = f"http://127.0.0.1:{port}/flashforge/127.0.0.1/web/"
+            self.service.restore_selected_view(background=True)
+            self.assertEqual(self.preset.values["print_host_webui"], plugin.monitor_url("127.0.0.1"))
+            self.assertEqual(self.preset.values["print_host"], "127.0.0.1")
 
     def test_legacy_pages_are_not_native_web_interfaces(self):
         self.service.switch_view()
@@ -2634,11 +2710,58 @@ class SwitchViewTests(unittest.TestCase):
         self.service.save_config = lambda value: saved.append(json.loads(value))
         self.service.apply_settings([{"host": "127.0.0.1", "serial": " SN-C5P ", "code": "abc01234"},
                                      {"host": "192.168.1.37"}])
-        self.assertEqual(saved[0]["serial_number"], "SN-C5P")
+        self.assertNotIn("serial_number", saved[0])
         self.assertEqual(saved[0]["printers"][0]["serial"], "SN-C5P")
         self.assertNotIn("serial", saved[0]["printers"][1])
         with self.assertRaisesRegex(ValueError, "Enter a serial number"):
             self.service.apply_settings([{"host": "127.0.0.1", "serial": "bad | serial"}])
+
+    def test_single_printer_migrates_once_without_reviving_stale_fields(self):
+        self.config["serial_number"] = "SN1"
+        result = self.service.config()
+        self.assertEqual(result["printers"], [{"host":"127.0.0.1", "name":"Printer", "code":"code", "serial":"SN1"}])
+        self.assertTrue(result.keys().isdisjoint({"flashforge_host", "check_code", "serial_number"}))
+        for rows in [[], [{"host":"bad"}], None]:
+            self.config["printers"] = rows
+            self.assertEqual(plugin.LoopbackServer.printers(SimpleNamespace(get_config=self.service.config)), [])
+
+    def test_112_bootstrap_host_survives_migration_without_a_duplicate(self):
+        self.config.update(printers=[], check_code="", serial_number="")
+        self.assertEqual(self.service.config()["printers"][0]["host"], "127.0.0.1")
+        self.config["language"] = "ru"
+        self.assertEqual(self.service.config()["printers"], [])
+
+    def test_113_to_1141_adopted_host_survives_language_and_placement_save(self):
+        self.config.update(printers=[], placement="flashforge", language="", check_code="", serial_number="")
+        saved = []
+        self.service.save_config = lambda value: saved.append(json.loads(value))
+        self.service.apply_settings(placement="device")
+        self.assertEqual(saved[0]["printers"], [{"host": "127.0.0.1", "name": "Printer", "code": "", "serial": ""}])
+        self.assertNotIn("flashforge_host", saved[0])
+        for field in ("check_code", "serial_number"):
+            with patch.dict(self.config, {field: "stale"}):
+                self.assertEqual(self.service.config()["printers"], [])
+
+    def test_unwritable_optional_tab_mirror_keeps_primary_and_reports_warning(self):
+        primary = plugin.PLACEMENT_FILE
+        read_only = primary.parent / "scripts" / primary.name
+        with patch.object(plugin, "PLACEMENT_FILE", read_only):
+            self.service.write_next_placement("flashforge")
+            self.assertTrue(self.service._server.placement_backup_missing)
+            self.assertEqual(plugin.startup_placement(), "flashforge")
+            self.assertEqual(primary.read_text(), "flashforge")
+            read_only.parent.mkdir()
+            self.service._next_placement = None
+            self.service.write_next_placement("flashforge")
+            self.assertFalse(self.service._server.placement_backup_missing)
+            self.assertEqual(read_only.read_text(), "flashforge")
+
+    def test_duplicate_address_rejects_whole_edit(self):
+        saved = []
+        self.service.save_config = saved.append
+        with self.assertRaisesRegex(ValueError, "already in the list"):
+            self.service.apply_settings([{"host": "127.0.0.1"}, {"host": " 127.0.0.1 ", "name": "B"}])
+        self.assertEqual(saved, [])
 
     def test_apply_settings_rejects_bad_check_code(self):
         with self.assertRaises(ValueError):
