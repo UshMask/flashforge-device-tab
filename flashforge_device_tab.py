@@ -2,9 +2,9 @@
 # dependencies = []
 # [tool.orcaslicer.plugin]
 # name = "FlashForge Device Tab"
-# description = "Follow local FlashForge prints in OrcaSlicer's Device or FlashForge tab."
+# description = "Follow local FlashForge prints in OrcaSlicer's Device or FlashForge tab. Linux support is experimental."
 # author = "Max"
-# version = "1.21.0"
+# version = "1.22.0"
 # ///
 import base64
 import errno
@@ -18,6 +18,8 @@ import re
 import select
 import secrets
 import socket
+import struct
+import sys
 import tempfile
 import threading
 import time
@@ -33,6 +35,16 @@ from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree
 
 import orca
+
+if sys.platform == "linux":
+    # Resolve the placement file and socket codecs at module load. Lazy imports
+    # from a worker can trigger OrcaSlicer file prompts for Python's own cache.
+    import encodings.ascii
+    import encodings.idna
+    try:
+        import fcntl
+    except ImportError:
+        fcntl = None
 
 PORT = 8899
 API_PORT = 8898
@@ -10116,10 +10128,37 @@ def printer_credentials(entry):
     return host, code, printer_serial(entry.get("serial"))
 
 
-def discovery_interfaces():
-    # Windows may route limited broadcasts through a VPN or virtual adapter.
+def linux_discovery_hosts(sock):
+    # On Mint and Debian the hostname often resolves only to 127.0.1.1.
+    # Query the kernel on the existing UDP socket, without shelling out to ip.
+    SIOCGIFFLAGS, SIOCGIFADDR = 0x8913, 0x8915
+    IFF_UP, IFF_LOOPBACK, IFF_POINTOPOINT, IFF_MULTICAST = 1, 8, 16, 0x1000
+    hosts = []
+    for _, name in socket.if_nameindex():
+        # Linux ifreq starts with a 16-byte name followed by flags or sockaddr_in.
+        request = struct.pack("16s24x", os.fsencode(name))
+        try:
+            flags = struct.unpack_from("H", fcntl.ioctl(sock, SIOCGIFFLAGS, request), 16)[0]
+            if not flags & IFF_UP or not flags & IFF_MULTICAST or flags & (IFF_LOOPBACK | IFF_POINTOPOINT):
+                continue
+            address = fcntl.ioctl(sock, SIOCGIFADDR, request)
+        except OSError:
+            continue  # No IPv4 address or the interface disappeared.
+        hosts.append(socket.inet_ntoa(address[20:24]))
+    return hosts
+
+
+def discovery_interfaces(sock):
+    hosts = []
+    if sys.platform == "linux" and fcntl is not None:
+        try:
+            hosts = linux_discovery_hosts(sock)
+        except OSError:
+            pass
+    # Keep hostname lookup for other platforms and restricted Linux runtimes.
     try:
-        hosts = socket.gethostbyname_ex(socket.gethostname())[2]
+        if not hosts:
+            hosts = socket.gethostbyname_ex(socket.gethostname())[2]
     except OSError:
         return []
     interfaces = []
@@ -10142,7 +10181,7 @@ def discover_printers(timeout=2.0):
             failure = None
         except OSError as error:
             failure = error
-        for interface in discovery_interfaces() or [None]:
+        for interface in discovery_interfaces(sock) or [None]:
             try:
                 sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
                 if interface:

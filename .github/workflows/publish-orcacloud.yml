@@ -8,9 +8,7 @@ permissions:
   contents: read
 
 env:
-  # OrcaCloud wants a target suffix in the file name: name_win_x86_64.py
   PLUGIN_FILE: "flashforge_device_tab.py"
-  PLUGIN_TARGET: "flashforge_device_tab_win_x86_64.py"
   DESCRIPTION_FILE: "docs/orca-cloud.md"
   # Plugin-specific release URL from Edit plugin → GitHub publishing.
   PUBLISH_URL: "https://api.orcaslicer.com/api/v1/plugin-publish/plugins/38fe155d-4a6e-4095-be11-56842f6158f2/releases"
@@ -54,8 +52,34 @@ jobs:
     outputs:
       sha256: ${{ steps.build.outputs.sha256 }}
 
-  publish:
+  verify-linux:
     needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check the verified release asset on Linux
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_SHA256: ${{ needs.verify.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          mkdir verified
+          cp -r tests verified/tests
+          gh release download "$GITHUB_REF_NAME" --pattern "$PLUGIN_FILE" --output "verified/$PLUGIN_FILE"
+          echo "$VERIFIED_SHA256  verified/$PLUGIN_FILE" | sha256sum --check -
+          python -B -m unittest discover -s verified/tests
+      - name: Check the Linux panel in WebKitGTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends webkit2gtk-driver xvfb xauth
+          xvfb-run -a python -B verified/tests/linux_webkit.py
+
+  publish:
+    needs: [verify, verify-linux]
     permissions:
       contents: read
       id-token: write
@@ -69,8 +93,9 @@ jobs:
           VERIFIED_SHA256: ${{ needs.verify.outputs.sha256 }}
         run: |
           set -euo pipefail
-          gh release download "$GITHUB_REF_NAME" --pattern "$PLUGIN_FILE" --output "$PLUGIN_TARGET"
-          echo "$VERIFIED_SHA256  $PLUGIN_TARGET" | sha256sum --check -
+          mkdir -p release
+          gh release download "$GITHUB_REF_NAME" --pattern "$PLUGIN_FILE" --output "release/$PLUGIN_FILE"
+          echo "$VERIFIED_SHA256  release/$PLUGIN_FILE" | sha256sum --check -
           oidc_token="$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=orcacloud" | jq -er .value)"
           version="${GITHUB_REF_NAME#v}"
@@ -82,10 +107,11 @@ jobs:
           status="$(curl -sS -o response.json -w '%{http_code}' \
             -H "Authorization: Bearer $oidc_token" \
             -F "metadata=$metadata" \
-            -F "files=@$PLUGIN_TARGET" \
+            -F "files=@release/$PLUGIN_FILE;filename=flashforge_device_tab_win_x86_64.py" \
+            -F "files=@release/$PLUGIN_FILE;filename=flashforge_device_tab_linux_x86_64.py" \
             "$PUBLISH_URL")"
           if [ "$status" != "201" ]; then
             echo "Orca Cloud publish failed with HTTP $status" >&2
             exit 1
           fi
-          jq -c --arg status "$status" '{status: $status, version, level: .security.level}' response.json
+          jq -c --arg status "$status" '{status: $status, version}' response.json

@@ -233,8 +233,8 @@ class ProtocolTests(unittest.TestCase):
         self.assertIn(b'name="gcodeFile"; filename="Test.gcode"', body)
         self.assertIn(content, body)
 
-    @patch.object(plugin.socket, "gethostbyname_ex", side_effect=OSError)
-    def test_discovery_decodes_flashforge_big_endian_and_deduplicates(self, lookup):
+    @patch.object(plugin, "discovery_interfaces", return_value=[])
+    def test_discovery_decodes_flashforge_big_endian_and_deduplicates(self, interfaces):
         packet = bytearray(276)
         packet[0x86:0x8a] = bytes.fromhex("2b710029")
         packet[0x92:0x98] = b"SN-C5P"
@@ -247,7 +247,8 @@ class ProtocolTests(unittest.TestCase):
             sock.sendto.assert_any_call(b"\0", ("255.255.255.255", 48899))
             sock.sendto.assert_any_call(b"\0", ("225.0.0.9", 19000))
 
-    def test_discovery_5m_multiple_adapters_and_extended_packet(self):
+    @patch.object(plugin, "linux_discovery_hosts", return_value=[])
+    def test_discovery_5m_multiple_adapters_and_extended_packet(self, linux_hosts):
         packet = bytearray(320)
         packet[134:138] = bytes.fromhex("2b710023")
         packet[146:152] = b"SN-5M1"
@@ -262,6 +263,47 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(sock.sendto.call_count, 3)
             sock.setsockopt.assert_any_call(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("192.168.3.6"))
             sock.setsockopt.assert_any_call(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux network interfaces")
+    def test_discovery_linux_multicast_uses_lan_even_with_loopback_hostname(self):
+        import struct
+        adapters = {"lo": (0x1009, "127.0.0.1"), "eth0": (0x1001, "10.0.0.2"),
+                    "wlan0": (0x1001, "192.168.1.3"), "tun0": (0x1011, "10.1.0.1"),
+                    "down": (0x1000, "192.168.2.1"), "no_mcast": (1, "192.168.3.1"),
+                    "eth1": (0x1001, "10.0.0.2"), "public": (0x1001, "8.8.8.8")}
+
+        def ioctl(sock, command, request):
+            name = request[:16].split(b"\0")[0].decode()
+            if name == "gone":
+                raise OSError()
+            flags, ip = adapters[name]
+            if command == 0x8913:
+                return struct.pack("16xH22x", flags)
+            self.assertEqual(command, 0x8915)
+            return struct.pack("16xH2x4s16x", socket.AF_INET, socket.inet_aton(ip))
+
+        names = list(enumerate(["gone", *adapters], 1))
+        with patch.object(socket, "if_nameindex", return_value=names), patch("fcntl.ioctl", side_effect=ioctl), \
+                patch.object(socket, "gethostbyname_ex", return_value=("pc", [], ["127.0.1.1"])) as lookup, \
+                patch.object(socket, "socket") as factory:
+            sock = factory.return_value.__enter__.return_value
+            sock.recvfrom.side_effect = socket.timeout()
+            self.assertEqual(plugin.discover_printers(), [])
+            lookup.assert_not_called()
+            self.assertEqual([socket.inet_ntoa(args[2]) for args, _ in sock.setsockopt.call_args_list
+                              if args[:2] == (socket.IPPROTO_IP, socket.IP_MULTICAST_IF)],
+                             ["10.0.0.2", "192.168.1.3"])
+            self.assertEqual(sock.sendto.call_count, 3)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux network interfaces")
+    def test_discovery_linux_restricted_runtime_falls_back_to_default_route(self):
+        with patch.object(socket, "if_nameindex", side_effect=PermissionError), \
+                patch.object(socket, "gethostbyname_ex", side_effect=OSError), \
+                patch.object(socket, "socket") as factory:
+            sock = factory.return_value.__enter__.return_value
+            sock.recvfrom.side_effect = socket.timeout()
+            self.assertEqual(plugin.discover_printers(), [])
+            sock.sendto.assert_any_call(b"\0", ("225.0.0.9", 19000))
 
     @patch.object(plugin, "discovery_interfaces", return_value=[])
     def test_discovery_partial_and_total_network_failure(self, interfaces):

@@ -1,8 +1,14 @@
 Monitor FlashForge prints in OrcaSlicer’s **Printer** tab. See progress, time left, temperatures and live video. Switch between printers, review past jobs and pause or resume supported prints.
 
-**Windows x64 · OrcaSlicer 2.5.0 or later · Local network**
+**Windows x64 · Linux x86_64 (experimental) · OrcaSlicer 2.5.0 or later · Local network**
 
 ![Monitor with camera, readings and manual controls](orca-cloud/01-monitor.png)
+
+## New in 1.22.0
+
+**Linux support is experimental.** We tested the OrcaSlicer 2.5.5 AppImage on Debian 13 under WSL2 with simulated printers. Linux Mint, Flatpak and physical printers on Linux still need testing.
+
+**Find printers** now checks active IPv4 network adapters on Linux. If discovery misses your printer, choose **Enter IP manually** and then **Check connection**. [Linux Mint setup](https://github.com/UshMask/flashforge-device-tab/blob/master/docs/connection.md#linux-mint-and-other-linux-desktops)
 
 ## New in 1.21.0
 

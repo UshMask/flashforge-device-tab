@@ -2,7 +2,7 @@
 
 Watch the camera, track temperatures and control supported FlashForge printers from OrcaSlicer’s **Printer** tab. No FlashForge cloud account required.
 
-**Windows x64 · OrcaSlicer 2.5.0 or later · Local network**
+**Windows x64 · Linux x86_64 (experimental) · OrcaSlicer 2.5.0 or later · Local network**
 
 [Get it on Orca Cloud](https://cloud.orcaslicer.com/p/32eab7181ea9) · [Download the plugin](https://github.com/UshMask/flashforge-device-tab/releases/latest/download/flashforge_device_tab.py) · [Release notes](CHANGELOG.md)
 
@@ -14,7 +14,7 @@ Watch the camera, track temperatures and control supported FlashForge printers f
 
 [Watch first setup in 24 seconds](docs/orca-cloud/first-run.gif) · [If the printer changes IP](docs/connection.md#when-the-printer-changes-ip)
 
-1. Enable the plugin in OrcaSlicer. For a manual install, open **Plugins → Install from file** and select `flashforge_device_tab.py`.
+1. Enable the plugin in OrcaSlicer. For a manual install, open **Plugins → Install plugin**, select `flashforge_device_tab.py` and check **Activate**. [Linux Mint setup and test coverage](docs/connection.md#linux-mint-and-other-linux-desktops)
 2. Connect your computer and printer to the same network. Select a FlashForge profile and open **Printer** (called **Device** in some versions). Without a matching profile, open **Speed Dial → FlashForge Device Tab**.
 3. In the wizard, select **Find printers** or enter the printer’s IPv4 address. Click **Check connection** and supply the credentials your model needs.
 4. Choose **Show in the Printer tab** and save. Restart OrcaSlicer if prompted. Use **Check camera** to verify the stream.
@@ -39,6 +39,10 @@ Watch the camera, track temperatures and control supported FlashForge printers f
 | Adventurer 3 / 4 families | Experimental motion controls on recognized models. |
 
 Features vary by firmware. On supported idle printers, set the bed target in **Manual control**. [Bed heating is experimental and tested with simulators only](docs/compatibility.md#bed-temperature).
+
+## New in 1.22.0
+
+**Linux support is experimental.** Linux x86_64 uses the same Python file as Windows. **Find printers** now checks active LAN adapters even when the computer name resolves only to the loopback address. [Linux Mint setup and test coverage](docs/connection.md#linux-mint-and-other-linux-desktops)
 
 ## New in 1.21.0
 

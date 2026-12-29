@@ -17,6 +17,16 @@ window lets you change the tab placement.
 
 [![First setup in 24 seconds, from discovery to a camera check with sample data](orca-cloud/first-run.gif)](orca-cloud/first-run.gif)
 
+## Linux Mint and other Linux desktops
+
+1. Start a Linux **x86_64** build of [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer/releases) with the Plugins menu. The 2.5.5 AppImage was used for testing.
+2. Open the menu beside **File** and choose **Plugins → Install plugin** (or **Install from file**). Select the downloaded `flashforge_device_tab.py` and check **Activate**. If the plugin is already active through Orca Cloud, keep just one installation.
+3. Allow the local monitor at `127.0.0.1:18771` and its worker threads. Select a FlashForge profile, open **Device** or **Printer**, then choose **Find printers**. You can also use **Enter IP manually** and **Check connection**.
+
+OrcaSlicer runs the plugin with its bundled Python. No terminal commands or separate Python installation are needed. Discovery uses IPv4 on the local network. If Wi-Fi isolation, a VPN or firewall blocks discovery, try the printer's IP address directly.
+
+**Linux support is experimental.** We tested OrcaSlicer 2.5.5 on Debian 13 under WSL2 with simulated printers. Linux Mint itself, Flatpak and discovery on a physical LAN still need confirmation. If reporting a problem, include the distribution, OrcaSlicer version, package type and whether manual IP entry worked. Remove addresses, serial numbers and CheckCodes.
+
 ## When the printer changes IP
 
 Leave **Monitor** open. After repeated connection failures it can look for a

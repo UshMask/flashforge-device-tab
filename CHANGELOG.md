@@ -1,5 +1,11 @@
 ﻿# Changelog
 
+## 1.22.0
+
+- Added **experimental Linux x86_64 support** alongside Windows x64. Both use the same manual installation file. [Linux Mint setup](docs/connection.md#linux-mint-and-other-linux-desktops)
+- Linux discovery now checks active IPv4 adapters even when the hostname resolves only to a loopback address. Manual IP entry remains available.
+- Added a Linux WebKitGTK check for telemetry, camera frames and settings before publishing.
+
 ## 1.21.0
 
 - Fixed duplicate history entries on Adventurer 5M when the layer number briefly jumps or the printer reports the final layer during warm-up. Existing history is left intact.

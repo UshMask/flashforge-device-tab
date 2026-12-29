@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-24.04, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -35,3 +35,9 @@ jobs:
           python -B -m unittest discover -s verified/tests
       - name: Check panel regressions
         run: node --test verified/tests/panel-regressions.test.cjs verified/tests/ux-fixes.test.cjs
+      - name: Check the Linux panel in WebKitGTK
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends webkit2gtk-driver xvfb xauth
+          xvfb-run -a python -B verified/tests/linux_webkit.py

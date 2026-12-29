@@ -28,6 +28,11 @@ the browser tab.
 Run `node tests/fleet-upload-browser.cjs` to verify that switching printers
 keeps the catalog, dialog and upload request on the same simulated device.
 
+On Ubuntu 24.04, install the test packages `webkit2gtk-driver`, `xvfb` and
+`xauth`. Run `xvfb-run -a python3 -B tests/linux_webkit.py` to check the
+monitor, a decoded camera frame and the settings dialog in WebKitGTK. This
+uses the local Creator simulator. Plugin users need none of these test tools.
+
 ## Translation size
 
 Run `python tools/build_release.py flashforge_device_tab.py --sizes` to compare
@@ -50,8 +55,9 @@ for translation packing alone. Omit both flags for a plain build.
    `python tools/build_release.py flashforge_device_tab.py dist/flashforge_device_tab.py --optimized --sizes`.
    Commit, tag `vX.Y.Z`, and push the tag.
 4. Publish a GitHub release for the tag with the compact asset. `.github/workflows/publish-orcacloud.yml`
-   runs Python, Node and Chrome tests and compares the SHA-256 of the GitHub
-   asset with the verified build before uploading
+   runs Python, Node and Chrome tests on Windows. The Linux job checks the
+   release asset against the Windows build's SHA-256, runs the Python tests
+   and checks the panel in WebKitGTK. Both jobs must pass before uploading
    the plugin to the OrcaSlicer catalogue through GitHub OIDC. The tag
    becomes the published version and the release notes become the changelog.
    The workflow also updates the catalogue description and its inline screenshots.
@@ -61,5 +67,8 @@ for translation packing alone. Omit both flags for a plain build.
 6. Check the [public listing](https://cloud.orcaslicer.com/p/32eab7181ea9)
    for the correct version, changelog, description, inline images and attachments.
 
-The catalogue requires a platform suffix in the uploaded file name, so the
-workflow sends `flashforge_device_tab_win_x86_64.py`.
+GitHub carries one manual installation file, `flashforge_device_tab.py`.
+The workflow sends the same verified bytes twice in a single
+[Orca Cloud release](https://cloud.orcaslicer.com/wiki/#publish-from-github),
+with the filenames `flashforge_device_tab_win_x86_64.py` and
+`flashforge_device_tab_linux_x86_64.py`. Check both targets in the listing.
